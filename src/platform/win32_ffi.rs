@@ -926,7 +926,7 @@ impl DibSurface {
         }
     }
 
-    /// Real-time 2x-downsampled macOS Frosted-Glass Vibrancy effect (< 0.2ms).
+    /// Real-time 2x-downsampled LEHA Frosted-Glass effect (< 0.2ms).
     pub fn apply_frosted_glass(&mut self, rect: Rect, radius: f32, blur_radius: i32, tint: Color) {
         unsafe { GdiFlush(); }
         let n = rect.normalized();

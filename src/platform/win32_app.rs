@@ -1,5 +1,5 @@
 //! Native Windows desktop runtime for LEHA Snap v1.2.1:
-//! - 8 Customizable Global Hotkeys + macOS Rounded Layered Settings Window (EN/VI)
+//! - 8 Customizable Global Hotkeys + LEHA Rounded Layered Settings Window (EN/VI)
 //! - Original LEHA Snap 4-Zone Frosted-Glass Floating Dock (120 FPS Double-Buffered)
 //! - Hover Window Smart Capture (DWM Extended Frame Bounds) + Click-to-Snap
 //! - Native Offline Windows OCR Region Capture -> Auto-Copy Unicode Text
@@ -417,7 +417,7 @@ struct ScrollSession {
     btn_close: Rect,
 }
 
-/// True macOS-style Rounded Layered Settings Window (`WS_EX_LAYERED` + soft drop shadow).
+/// Original LEHA Rounded Layered Settings Window (`WS_EX_LAYERED` + soft drop shadow).
 struct SettingsWindowState {
     hwnd: HWND,
     x: i32,
@@ -1611,7 +1611,7 @@ fn close_pin_window(hwnd: HWND) {
 }
 
 // =========================================================================
-// 6. MACOS-STYLE ROUNDED LAYERED SETTINGS WINDOW (EN/VI + 8 HOTKEYS)
+// 6. LEHA ROUNDED LAYERED SETTINGS WINDOW (EN/VI + 8 HOTKEYS)
 // =========================================================================
 
 fn open_settings_window() {
@@ -1718,14 +1718,14 @@ fn render_settings_window(win: &mut SettingsWindowState, gp: &GdiPlus, s: f32) {
     let fh = ch as f32;
     let radius = 20.0 * s;
 
-    // macOS top-left red traffic-light close hit box
+    // LEHA top-left red window-control close hit box
     win.btn_close = Rect {
         x1: ox + sc(12.0),
         y1: oy + sc(12.0),
         x2: ox + sc(38.0),
         y2: oy + sc(38.0),
     };
-    // EN/VI language pill on top-right of macOS titlebar
+    // EN/VI language pill on top-right of LEHA titlebar
     win.btn_lang = Rect {
         x1: ox + cw - sc(84.0),
         y1: oy + sc(14.0),
@@ -1825,24 +1825,24 @@ fn render_settings_window(win: &mut SettingsWindowState, gp: &GdiPlus, s: f32) {
     ];
 
     gp.with_hdc(win.surface.hdc, |g| {
-        // macOS ambient floating shadow + rounded obsidian glass surface + 1px specular sheen
+        // LEHA ambient floating shadow + rounded obsidian glass surface + 1px specular sheen
         g.draw_soft_shadow(fx, fy, fw, fh, radius, 14.0 * s, 1.15);
         g.fill_rounded_rect(fx, fy, fw, fh, radius, Color::rgba(14, 18, 27, 246));
         g.stroke_rounded_rect(fx + 0.5, fy + 0.5, fw - 1.0, fh - 1.0, radius, Color::rgba(224, 190, 130, 120), 1.2);
         g.draw_line(fx + radius, fy + 1.2, fx + fw - radius, fy + 1.2, Color::rgba(255, 255, 255, 65), 1.0);
 
-        // macOS titlebar separator
+        // LEHA titlebar separator
         let tb_bot = fy + 56.0 * s;
         g.draw_line(fx + 1.0, tb_bot, fx + fw - 1.0, tb_bot, Color::rgba(255, 255, 255, 24), 1.0);
 
-        // Authentic macOS traffic lights (Red close dot + subtle amber/emerald companions)
+        // Original LEHA window controls (Red close dot + subtle amber/emerald companions)
         let dot_y = fy + 28.0 * s;
         let dot_r = 6.5 * s;
         g.fill_circle(fx + 25.0 * s, dot_y, dot_r, Color::rgb(255, 95, 87));
         g.fill_circle(fx + 46.0 * s, dot_y, dot_r, Color::rgba(254, 188, 46, 150));
         g.fill_circle(fx + 67.0 * s, dot_y, dot_r, Color::rgba(40, 200, 64, 150));
 
-        // Centered macOS emblem + title
+        // Centered LEHA emblem + title
         let title_str = format!("LEHA Snap v{}  •  {}", APP_VERSION, tr(lang, "set_title"));
         g.draw_text(
             &title_str,
@@ -3589,7 +3589,7 @@ unsafe extern "system" fn settings_wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARA
                     }
                 }
 
-                // macOS titlebar drag
+                // LEHA titlebar drag
                 if pt.y <= win.pad + (56.0 * s).round() as i32 {
                     win.dragging = true;
                     win.drag_offset = pt;

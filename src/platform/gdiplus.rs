@@ -1,4 +1,4 @@
-//! Zero-crate dynamic GDI+ (gdiplus.dll) anti-aliased vector graphics, SF-Symbols-style toolbar icons,
+//! Zero-crate dynamic GDI+ (gdiplus.dll) anti-aliased vector graphics, LEHA toolbar icons,
 //! smooth annotations, and native Segoe UI Unicode text rendering.
 
 #![allow(dead_code, non_camel_case_types, non_snake_case)]
@@ -662,7 +662,7 @@ impl<'a> GpCanvas<'a> {
         self.fill_polygon(&diamond, Color::rgba(224, 188, 122, alpha));
     }
 
-    /// Draws sleek anti-aliased SF-Symbols / macOS style vector icons for all 15 toolbar buttons.
+    /// Draws sleek anti-aliased LEHA vector icons for all 15 toolbar buttons.
     pub fn draw_tool_icon(&self, index: usize, rect: Rect, fg: Color, bg: Color, ui_scale: f32) {
         let n = rect.normalized();
         let cx = (n.x1 + n.x2) as f32 * 0.5;

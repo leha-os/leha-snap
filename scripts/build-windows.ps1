@@ -217,14 +217,14 @@ try {
     if (Test-Path -LiteralPath $PortStage) { Remove-Item -LiteralPath $PortStage -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $PortStage | Out-Null
 
-    Copy-Item -LiteralPath $BuiltExe -Destination (Join-Path $OutDist "leha-snap-$AppVersion-unsigned.exe") -Force
+    Copy-Item -LiteralPath $BuiltExe -Destination (Join-Path $OutDist "leha-snap-$AppVersion.exe") -Force
     Copy-Item -LiteralPath $BuiltExe -Destination (Join-Path $PortStage "leha-snap.exe") -Force
     foreach ($f in @("LEHA-Snap-Studio.html", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE")) {
         Copy-Item -LiteralPath (Join-Path $StageSrc $f) -Destination $PortStage -Force
     }
 
-    Write-Host "[5/6] Packaging Portable ZIP and Setup EXE (unsigned)..." -ForegroundColor Cyan
-    $PortZip = Join-Path $OutDist "LEHA-Snap-$AppVersion-portable-unsigned.zip"
+    Write-Host "[5/6] Packaging Portable ZIP and Setup EXE..." -ForegroundColor Cyan
+    $PortZip = Join-Path $OutDist "LEHA-Snap-$AppVersion-portable.zip"
     Compress-Archive -Path (Join-Path $PortStage "*") -DestinationPath $PortZip -Force
 
     # Stage release binary where installer/leha-snap.iss expects ..\target\release\leha-snap.exe
@@ -267,7 +267,7 @@ try {
     Write-Host ""
     Write-Host "====================================================================" -ForegroundColor Green
     Write-Host "  BUILD COMPLETE! Output files in .\dist\:" -ForegroundColor Green
-    Write-Host "  NOTE: Binaries are UNSIGNED unless signed with a code-signing cert." -ForegroundColor Yellow
+Write-Host "  Verify file integrity using SHA256SUMS.txt." -ForegroundColor Yellow
     Write-Host "====================================================================" -ForegroundColor Green
     Get-ChildItem -LiteralPath $OutDist -File | Format-Table Name, @{N='KB';E={[Math]::Round($_.Length/1KB,1)}} -AutoSize
 }
