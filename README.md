@@ -15,10 +15,33 @@
 
 ## Screenshots
 
-![LEHA Snap Studio](assets/screenshots/studio.png)
+### Hero Showcase — Dark
 
-### Brand Sheet
-![LEHA Brand Sheet](assets/branding/brand-sheet.png)
+![LEHA Snap Hero Showcase Dark](assets/screenshots/01-hero-showcase-dark.png)
+
+### Hero Showcase — Light
+
+![LEHA Snap Hero Showcase Light](assets/screenshots/02-hero-showcase-light.png)
+
+### Toolbar Anatomy — Floating Dock
+
+![LEHA Snap Toolbar Anatomy](assets/screenshots/03-toolbar-anatomy-pro.png)
+
+### Hover Window Capture & OCR
+
+![LEHA Snap Hover Window Capture and OCR](assets/screenshots/04-feature-hover-window-ocr.png)
+
+### Batch Capture & Scrolling Capture
+
+![LEHA Snap Batch and Scrolling Capture](assets/screenshots/05-feature-batch-scrolling.png)
+
+### LEHA Rounded Settings
+
+![LEHA Rounded Settings](assets/screenshots/06-feature-settings.png)
+
+### Pin & Magnifier
+
+![LEHA Snap Pin and Magnifier](assets/screenshots/07-feature-pin-magnifier.png)
 
 ---
 
