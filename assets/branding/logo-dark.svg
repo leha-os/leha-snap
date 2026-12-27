@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 240" width="960" height="240">
+  <defs>
+    <linearGradient id="obs" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#1A1F2B"/><stop offset="100%" stop-color="#080A0E"/></linearGradient>
+    <linearGradient id="plat" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="#94A3B8"/></linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#F6E2B3"/><stop offset="100%" stop-color="#A67C3E"/></linearGradient>
+  </defs>
+  <rect width="960" height="240" rx="16" fill="#0A0C10"/>
+  <g transform="translate(46, 42) scale(0.61)">
+    <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#obs)"/>
+    <rect x="13" y="13" width="230" height="230" rx="53" fill="none" stroke="#94A3B8" stroke-opacity="0.35" stroke-width="2"/>
+    <g stroke="#E0C28C" stroke-opacity="0.65" stroke-width="4" fill="none"><path d="M44 64 V44 H64"/><path d="M192 44 H212 V64"/><path d="M44 192 V212 H64"/><path d="M192 212 H212 V192"/></g>
+    <path d="M 152.8 116.0 L 185.9 130.8 A 58.0 58.0 0 0 1 159.4 176.8 L 152.8 140.0 Z" fill="url(#plat)"/>
+    <path d="M 150.7 143.5 L 154.6 179.6 A 58.0 58.0 0 0 1 101.4 179.6 L 130.0 155.4 Z" fill="url(#plat)"/>
+    <path d="M 126.0 155.4 L 96.6 176.8 A 58.0 58.0 0 0 1 70.1 130.8 L 105.3 143.5 Z" fill="url(#plat)"/>
+    <path d="M 103.2 140.0 L 70.1 125.2 A 58.0 58.0 0 0 1 96.6 79.2 L 103.2 116.0 Z" fill="url(#plat)"/>
+    <path d="M 105.3 112.5 L 101.4 76.4 A 58.0 58.0 0 0 1 154.6 76.4 L 126.0 100.6 Z" fill="url(#plat)"/>
+    <path d="M 130.0 100.6 L 159.4 79.2 A 58.0 58.0 0 0 1 185.9 125.2 L 150.7 112.5 Z" fill="url(#plat)"/>
+    <polygon points="128,110 146,128 128,146 110,128" fill="url(#gold)"/>
+  </g>
+  <text x="238" y="122" font-family="Lato, Inter, Segoe UI, Arial, sans-serif" font-size="64" font-weight="700" letter-spacing="6" fill="#F8FAFC">LEHA</text>
+  <text x="458" y="122" font-family="Lato, Inter, Segoe UI, Arial, sans-serif" font-size="64" font-weight="300" letter-spacing="8" fill="#E0BE82">SNAP</text>
+  <line x1="240" y1="146" x2="700" y2="146" stroke="#E0BE82" stroke-opacity="0.45" stroke-width="1"/>
+  <text x="240" y="176" font-family="Lato, Inter, Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" letter-spacing="3.5" fill="#94A3B8">PRECISION CAPTURE  •  ANNOTATION STUDIO</text>
+</svg>

@@ -1,0 +1,101 @@
+name: Build & Release LEHA Snap
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows Release (Unsigned)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: meta
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $ver = $env:GITHUB_REF -replace '^refs/tags/v', ''
+          } else {
+            $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          }
+          echo "version=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run Rust unit tests
+        run: cargo test --verbose
+
+      - name: Build optimized Windows executable
+        run: cargo build --release
+
+      - name: Verify executable size and metadata
+        shell: pwsh
+        run: |
+          $exe = Get-Item "target/release/leha-snap.exe"
+          Write-Host "Built leha-snap.exe ($($exe.Length) bytes)"
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+
+      - name: Package Portable ZIP, Setup EXE (Unsigned), and Source ZIP
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path dist/portable_stage | Out-Null
+          Copy-Item target/release/leha-snap.exe dist/portable_stage/leha-snap.exe
+          Copy-Item LEHA-Snap-Studio.html, README.md, CHANGELOG.md, LICENSE, NOTICE dist/portable_stage/
+          Compress-Archive -Path dist/portable_stage/* -DestinationPath "dist/LEHA-Snap-$ver-portable-unsigned.zip" -Force
+          Remove-Item -Recurse -Force dist/portable_stage
+
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$ver" installer/leha-snap.iss
+
+          git archive --format=zip --prefix="leha-snap-$ver/" HEAD -o "dist/LEHA-Snap-$ver-source.zip"
+
+          Get-ChildItem dist -File | Where-Object { $_.Name -ne "SHA256SUMS.txt" } | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)"
+          } | Set-Content -Encoding UTF8 dist/SHA256SUMS.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: leha-snap-windows-${{ steps.meta.outputs.version }}
+          path: dist/*
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "LEHA Snap v${{ steps.meta.outputs.version }}"
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## LEHA Snap v${{ steps.meta.outputs.version }}
+
+            Ultra-lightweight native Rust screenshot capture and annotation tool.
+
+            ### Downloads (Windows x64 — Unsigned)
+            - **Installer:** `LEHA-Snap-Setup-${{ steps.meta.outputs.version }}-unsigned.exe`
+            - **Portable ZIP:** `LEHA-Snap-${{ steps.meta.outputs.version }}-portable-unsigned.zip`
+            - **Source Archive:** `LEHA-Snap-${{ steps.meta.outputs.version }}-source.zip`
+            - **Checksums:** `SHA256SUMS.txt`
+
+            > **Security Notice:** Windows binaries in this release are currently **unsigned** (not Authenticode-signed). Verify SHA-256 hashes against `SHA256SUMS.txt` before running.
+
+            Copyright © 2026 Le Ha • Apache License 2.0
+          files: |
+            dist/LEHA-Snap-Setup-${{ steps.meta.outputs.version }}-unsigned.exe
+            dist/LEHA-Snap-${{ steps.meta.outputs.version }}-portable-unsigned.zip
+            dist/LEHA-Snap-${{ steps.meta.outputs.version }}-source.zip
+            dist/SHA256SUMS.txt
