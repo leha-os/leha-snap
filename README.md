@@ -15,11 +15,10 @@
 
 ## Screenshots
 
-### Light Mode
-![LEHA Snap Light Mode](assets/screenshots/screenshot-light.png)
+![LEHA Snap Studio](assets/screenshots/studio.png)
 
-### Dark Mode
-![LEHA Snap Dark Mode](assets/screenshots/screenshot-dark.png)
+### Brand Sheet
+![LEHA Brand Sheet](assets/branding/brand-sheet.png)
 
 ---
 
