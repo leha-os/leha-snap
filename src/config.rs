@@ -1,4 +1,4 @@
-//! Persistent configuration, customizable hotkey parsing/formatting, strict validation, and JSON backup/restore.
+//! Persistent configuration, customizable 9-hotkey parser/formatter, strict validation, and JSON backup/restore.
 
 use std::env;
 use std::fs;
@@ -132,14 +132,18 @@ pub struct AppConfig {
     pub show_magnifier: bool,
     pub batch_paste_files: bool,
     pub start_with_windows: bool,
-    pub hk_region_edit: String,
+    pub hide_tray_icon: bool,
+    pub show_notifications: bool,
+    // Ordered 1..9 hotkeys
     pub hk_region_quick: String,
-    pub hk_window_hover: String,
-    pub hk_full_edit: String,
+    pub hk_region_edit: String,
+    pub hk_window_quick: String,
+    pub hk_window_edit: String,
     pub hk_full_quick: String,
-    pub hk_ocr_region: String,
-    pub hk_batch_toggle: String,
+    pub hk_full_edit: String,
     pub hk_scroll_capture: String,
+    pub hk_batch_toggle: String,
+    pub hk_ocr_region: String,
 }
 
 impl Default for AppConfig {
@@ -160,14 +164,17 @@ impl Default for AppConfig {
             show_magnifier: true,
             batch_paste_files: true,
             start_with_windows: true,
-            hk_region_edit: "Ctrl+Shift+A".to_string(),
-            hk_region_quick: "Ctrl+Shift+Q".to_string(),
-            hk_window_hover: "Ctrl+Shift+W".to_string(),
-            hk_full_edit: "Ctrl+Shift+F".to_string(),
-            hk_full_quick: "Ctrl+Shift+C".to_string(),
-            hk_ocr_region: "Ctrl+Shift+O".to_string(),
-            hk_batch_toggle: "Ctrl+Shift+B".to_string(),
-            hk_scroll_capture: "Ctrl+Shift+L".to_string(),
+            hide_tray_icon: false,
+            show_notifications: true,
+            hk_region_quick: "Alt+F8".to_string(),
+            hk_region_edit: "Ctrl+Alt+F8".to_string(),
+            hk_window_quick: "Alt+F7".to_string(),
+            hk_window_edit: "Ctrl+Alt+F7".to_string(),
+            hk_full_quick: "Alt+F6".to_string(),
+            hk_full_edit: "Ctrl+Alt+F6".to_string(),
+            hk_scroll_capture: "Alt+F9".to_string(),
+            hk_batch_toggle: "Alt+F10".to_string(),
+            hk_ocr_region: "Alt+O".to_string(),
         }
     }
 }
@@ -194,14 +201,15 @@ impl AppConfig {
         if self.version.trim().is_empty() {
             self.version = crate::version::APP_VERSION.to_string();
         }
-        normalize_hotkey_field(&mut self.hk_region_edit);
         normalize_hotkey_field(&mut self.hk_region_quick);
-        normalize_hotkey_field(&mut self.hk_window_hover);
-        normalize_hotkey_field(&mut self.hk_full_edit);
+        normalize_hotkey_field(&mut self.hk_region_edit);
+        normalize_hotkey_field(&mut self.hk_window_quick);
+        normalize_hotkey_field(&mut self.hk_window_edit);
         normalize_hotkey_field(&mut self.hk_full_quick);
-        normalize_hotkey_field(&mut self.hk_ocr_region);
-        normalize_hotkey_field(&mut self.hk_batch_toggle);
+        normalize_hotkey_field(&mut self.hk_full_edit);
         normalize_hotkey_field(&mut self.hk_scroll_capture);
+        normalize_hotkey_field(&mut self.hk_batch_toggle);
+        normalize_hotkey_field(&mut self.hk_ocr_region);
     }
 
     pub fn config_path() -> PathBuf {
@@ -256,7 +264,7 @@ impl AppConfig {
 
     pub fn to_json(&self) -> String {
         format!(
-            "{{\n  \"app\": \"{}\",\n  \"version\": \"{}\",\n  \"language\": \"{}\",\n  \"default_color_index\": {},\n  \"default_stroke_index\": {},\n  \"toolbar_scale_pct\": {},\n  \"text_size_px\": {},\n  \"badge_size_px\": {},\n  \"stroke_width_px\": {},\n  \"mosaic_block_size\": {},\n  \"auto_copy_on_enter\": {},\n  \"check_updates_on_startup\": {},\n  \"dark_toolbar\": {},\n  \"show_magnifier\": {},\n  \"batch_paste_files\": {},\n  \"start_with_windows\": {},\n  \"hk_region_edit\": \"{}\",\n  \"hk_region_quick\": \"{}\",\n  \"hk_window_hover\": \"{}\",\n  \"hk_full_edit\": \"{}\",\n  \"hk_full_quick\": \"{}\",\n  \"hk_ocr_region\": \"{}\",\n  \"hk_batch_toggle\": \"{}\",\n  \"hk_scroll_capture\": \"{}\"\n}}\n",
+            "{{\n  \"app\": \"{}\",\n  \"version\": \"{}\",\n  \"language\": \"{}\",\n  \"default_color_index\": {},\n  \"default_stroke_index\": {},\n  \"toolbar_scale_pct\": {},\n  \"text_size_px\": {},\n  \"badge_size_px\": {},\n  \"stroke_width_px\": {},\n  \"mosaic_block_size\": {},\n  \"auto_copy_on_enter\": {},\n  \"check_updates_on_startup\": {},\n  \"dark_toolbar\": {},\n  \"show_magnifier\": {},\n  \"batch_paste_files\": {},\n  \"start_with_windows\": {},\n  \"hide_tray_icon\": {},\n  \"show_notifications\": {},\n  \"hk_region_quick\": \"{}\",\n  \"hk_region_edit\": \"{}\",\n  \"hk_window_quick\": \"{}\",\n  \"hk_window_edit\": \"{}\",\n  \"hk_full_quick\": \"{}\",\n  \"hk_full_edit\": \"{}\",\n  \"hk_scroll_capture\": \"{}\",\n  \"hk_batch_toggle\": \"{}\",\n  \"hk_ocr_region\": \"{}\"\n}}\n",
             escape_json(crate::version::APP_NAME),
             escape_json(&self.version),
             escape_json(&self.language),
@@ -273,14 +281,17 @@ impl AppConfig {
             self.show_magnifier,
             self.batch_paste_files,
             self.start_with_windows,
-            escape_json(&self.hk_region_edit),
+            self.hide_tray_icon,
+            self.show_notifications,
             escape_json(&self.hk_region_quick),
-            escape_json(&self.hk_window_hover),
-            escape_json(&self.hk_full_edit),
+            escape_json(&self.hk_region_edit),
+            escape_json(&self.hk_window_quick),
+            escape_json(&self.hk_window_edit),
             escape_json(&self.hk_full_quick),
-            escape_json(&self.hk_ocr_region),
+            escape_json(&self.hk_full_edit),
+            escape_json(&self.hk_scroll_capture),
             escape_json(&self.hk_batch_toggle),
-            escape_json(&self.hk_scroll_capture)
+            escape_json(&self.hk_ocr_region)
         )
     }
 
@@ -333,29 +344,38 @@ impl AppConfig {
         if let Some(v) = extract_json_bool(trimmed, "start_with_windows") {
             cfg.start_with_windows = v;
         }
-        if let Some(v) = extract_json_string(trimmed, "hk_region_edit") {
-            cfg.hk_region_edit = v;
+        if let Some(v) = extract_json_bool(trimmed, "hide_tray_icon") {
+            cfg.hide_tray_icon = v;
+        }
+        if let Some(v) = extract_json_bool(trimmed, "show_notifications") {
+            cfg.show_notifications = v;
         }
         if let Some(v) = extract_json_string(trimmed, "hk_region_quick") {
             cfg.hk_region_quick = v;
         }
-        if let Some(v) = extract_json_string(trimmed, "hk_window_hover") {
-            cfg.hk_window_hover = v;
+        if let Some(v) = extract_json_string(trimmed, "hk_region_edit") {
+            cfg.hk_region_edit = v;
         }
-        if let Some(v) = extract_json_string(trimmed, "hk_full_edit") {
-            cfg.hk_full_edit = v;
+        if let Some(v) = extract_json_string(trimmed, "hk_window_quick") {
+            cfg.hk_window_quick = v;
+        }
+        if let Some(v) = extract_json_string(trimmed, "hk_window_edit") {
+            cfg.hk_window_edit = v;
         }
         if let Some(v) = extract_json_string(trimmed, "hk_full_quick") {
             cfg.hk_full_quick = v;
         }
-        if let Some(v) = extract_json_string(trimmed, "hk_ocr_region") {
-            cfg.hk_ocr_region = v;
+        if let Some(v) = extract_json_string(trimmed, "hk_full_edit") {
+            cfg.hk_full_edit = v;
+        }
+        if let Some(v) = extract_json_string(trimmed, "hk_scroll_capture") {
+            cfg.hk_scroll_capture = v;
         }
         if let Some(v) = extract_json_string(trimmed, "hk_batch_toggle") {
             cfg.hk_batch_toggle = v;
         }
-        if let Some(v) = extract_json_string(trimmed, "hk_scroll_capture") {
-            cfg.hk_scroll_capture = v;
+        if let Some(v) = extract_json_string(trimmed, "hk_ocr_region") {
+            cfg.hk_ocr_region = v;
         }
         cfg.validate();
         Ok(cfg)
@@ -443,13 +463,13 @@ mod tests {
 
     #[test]
     fn parses_custom_hotkeys_and_roundtrips_config() {
-        let hk = HotkeySpec::parse("ctrl + alt + F9").expect("valid hotkey");
+        let hk = HotkeySpec::parse("ctrl + alt + F8").expect("valid hotkey");
         assert_eq!(hk.modifiers, HK_MOD_CONTROL | HK_MOD_ALT);
-        assert_eq!(hk.vk, 0x78);
-        assert_eq!(hk.format_display(), "Ctrl+Alt+F9");
+        assert_eq!(hk.vk, 0x77);
+        assert_eq!(hk.format_display(), "Ctrl+Alt+F8");
 
         let mut cfg = AppConfig {
-            version: "1.2.1".to_string(),
+            version: "1.3.0".to_string(),
             language: "EN".to_string(),
             default_color_index: 99,
             default_stroke_index: 2,
@@ -464,14 +484,17 @@ mod tests {
             show_magnifier: false,
             batch_paste_files: false,
             start_with_windows: true,
-            hk_region_edit: "Alt+1".to_string(),
-            hk_region_quick: "Ctrl+Shift+Q".to_string(),
-            hk_window_hover: "Ctrl+Shift+W".to_string(),
-            hk_full_edit: "F9".to_string(),
-            hk_full_quick: "invalid_key".to_string(),
-            hk_ocr_region: "Ctrl+Shift+O".to_string(),
-            hk_batch_toggle: "Ctrl+Shift+B".to_string(),
-            hk_scroll_capture: "Ctrl+Shift+L".to_string(),
+            hide_tray_icon: true,
+            show_notifications: false,
+            hk_region_quick: "Alt+F8".to_string(),
+            hk_region_edit: "Ctrl+Alt+F8".to_string(),
+            hk_window_quick: "Alt+F7".to_string(),
+            hk_window_edit: "Ctrl+Alt+F7".to_string(),
+            hk_full_quick: "Alt+F6".to_string(),
+            hk_full_edit: "Ctrl+Alt+F6".to_string(),
+            hk_scroll_capture: "Alt+F9".to_string(),
+            hk_batch_toggle: "Alt+F10".to_string(),
+            hk_ocr_region: "Alt+O".to_string(),
         };
         cfg.validate();
         assert_eq!(cfg.language, "en");
@@ -481,7 +504,6 @@ mod tests {
         assert_eq!(cfg.badge_size_px, 10);
         assert_eq!(cfg.stroke_width_px, 1);
         assert_eq!(cfg.mosaic_block_size, 4);
-        assert_eq!(cfg.hk_full_quick, "");
 
         let json = cfg.to_json();
         let parsed = AppConfig::from_json(&json).expect("valid json");

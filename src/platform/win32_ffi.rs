@@ -82,6 +82,9 @@ pub const SW_SHOWNOACTIVATE: i32 = 4;
 pub const SW_SHOW: i32 = 5;
 
 pub const WM_DESTROY: UINT = 0x0002;
+pub const WM_ACTIVATE: UINT = 0x0006;
+pub const WM_KILLFOCUS: UINT = 0x0008;
+pub const WA_INACTIVE: usize = 0;
 pub const WM_PAINT: UINT = 0x000F;
 pub const WM_CLOSE: UINT = 0x0010;
 pub const WM_ERASEBKGND: UINT = 0x0014;
@@ -389,6 +392,7 @@ extern "system" {
     pub fn UpdateWindow(hWnd: HWND) -> BOOL;
     pub fn DestroyWindow(hWnd: HWND) -> BOOL;
     pub fn PostMessageW(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) -> BOOL;
+    pub fn FindWindowW(lpClassName: *const u16, lpWindowName: *const u16) -> HWND;
     pub fn EnumWindows(lpEnumFunc: WNDENUMPROC, lParam: LPARAM) -> BOOL;
     pub fn IsWindowVisible(hWnd: HWND) -> BOOL;
     pub fn IsIconic(hWnd: HWND) -> BOOL;
@@ -871,6 +875,86 @@ impl DibSurface {
         })
     }
 
+
+    /// Zero-allocation ultra-fast direct clipboard copy of `rect` straight from DIB memory into `CF_DIB`.
+    /// Eliminates intermediate heap allocation for instantaneous Quick Region/Window/Fullscreen capture.
+    pub fn copy_rect_directly_to_clipboard(&self, hwnd: HWND, rect: Rect) -> Result<(u32, u32), String> {
+        unsafe { GdiFlush(); }
+        let n = rect.normalized();
+        let x1 = n.x1.clamp(0, self.width as i32);
+        let y1 = n.y1.clamp(0, self.height as i32);
+        let x2 = n.x2.clamp(0, self.width as i32);
+        let y2 = n.y2.clamp(0, self.height as i32);
+        let w = (x2 - x1).max(0) as usize;
+        let h = (y2 - y1).max(0) as usize;
+        if w == 0 || h == 0 {
+            return Err("Selection area is empty".to_string());
+        }
+
+        let header_size = std::mem::size_of::<BITMAPINFOHEADER>();
+        let pixel_bytes = w * h * 4;
+        let total_size = header_size + pixel_bytes;
+
+        unsafe {
+            if OpenClipboard(hwnd) == 0 {
+                return Err("Failed to open Windows clipboard".to_string());
+            }
+            EmptyClipboard();
+
+            let hmem = GlobalAlloc(GMEM_MOVEABLE, total_size);
+            if hmem.is_null() {
+                CloseClipboard();
+                return Err("Failed to allocate global clipboard memory".to_string());
+            }
+
+            let ptr = GlobalLock(hmem) as *mut u8;
+            if ptr.is_null() {
+                GlobalFree(hmem);
+                CloseClipboard();
+                return Err("Failed to lock global clipboard memory".to_string());
+            }
+
+            let header = BITMAPINFOHEADER {
+                biSize: header_size as DWORD,
+                biWidth: w as LONG,
+                biHeight: h as LONG,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                biSizeImage: pixel_bytes as DWORD,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            };
+            std::ptr::copy_nonoverlapping(
+                &header as *const BITMAPINFOHEADER as *const u8,
+                ptr,
+                header_size,
+            );
+
+            let dst_pixels = ptr.add(header_size);
+            let row_stride = w * 4;
+            let full_w = self.width as usize;
+            let src_ptr = self.bits;
+            for row in 0..h {
+                let src_y = (y1 as usize) + (h - 1 - row);
+                let src_off = (src_y * full_w + (x1 as usize)) * 4;
+                let dst_off = row * row_stride;
+                std::ptr::copy_nonoverlapping(src_ptr.add(src_off), dst_pixels.add(dst_off), row_stride);
+            }
+
+            GlobalUnlock(hmem);
+            if SetClipboardData(CF_DIB, hmem).is_null() {
+                GlobalFree(hmem);
+                CloseClipboard();
+                return Err("SetClipboardData(CF_DIB) failed".to_string());
+            }
+            CloseClipboard();
+            Ok((w as u32, h as u32))
+        }
+    }
+
     pub fn apply_mosaic(&mut self, rect: Rect, block_size: u32) {
         unsafe { GdiFlush(); }
         let n = rect.normalized();
@@ -926,7 +1010,7 @@ impl DibSurface {
         }
     }
 
-    /// Real-time 2x-downsampled LEHA Frosted-Glass effect (< 0.2ms).
+    /// Real-time 2x-downsampled macOS Frosted-Glass Vibrancy effect (< 0.2ms).
     pub fn apply_frosted_glass(&mut self, rect: Rect, radius: f32, blur_radius: i32, tint: Color) {
         unsafe { GdiFlush(); }
         let n = rect.normalized();
@@ -1712,8 +1796,145 @@ pub fn sync_windows_startup(enable: bool) -> Result<(), String> {
     }
 }
 
-/// Runs native offline Windows 10/11 WinRT OCR (Windows.Media.Ocr.OcrEngine) silently on a PNG image.
-pub fn run_windows_native_ocr(png_path: &std::path::Path) -> Result<String, String> {
+/// Result of native offline OCR including recognized text and active language tag.
+#[derive(Debug, Clone)]
+pub struct OcrOutput {
+    pub text: String,
+    pub lang_tag: String,
+    pub used_vietnamese: bool,
+}
+
+/// Enhances a cropped screenshot for high-accuracy OCR:
+/// - Detects dark-mode white-on-dark crops and inverts to dark-on-light (WinRT OCR is dramatically more accurate on dark text over light paper).
+/// - Upscales small regions (2x–3x bilinear) with gentle unsharp-mask contrast enhancement.
+/// - Adds a clean 28px margin so edge characters are never clipped.
+pub fn preprocess_image_for_ocr(src: &BgraBuffer) -> BgraBuffer {
+    let sw = src.width as usize;
+    let sh = src.height as usize;
+    if sw == 0 || sh == 0 {
+        return src.clone();
+    }
+
+    // 1. Sample average luminance to detect dark-theme UI crops
+    let mut lum_sum: u64 = 0;
+    let mut lum_cnt: u64 = 0;
+    let step_y = (sh / 32).max(1);
+    let step_x = (sw / 32).max(1);
+    let mut y = 0usize;
+    while y < sh {
+        let mut x = 0usize;
+        while x < sw {
+            let i = (y * sw + x) * 4;
+            let b = src.data[i] as u64;
+            let g = src.data[i + 1] as u64;
+            let r = src.data[i + 2] as u64;
+            lum_sum += (r * 30 + g * 59 + b * 11) / 100;
+            lum_cnt += 1;
+            x += step_x;
+        }
+        y += step_y;
+    }
+    let avg_lum = if lum_cnt > 0 { lum_sum / lum_cnt } else { 255 };
+    let invert_dark = avg_lum < 118;
+
+    // 2. Choose scale factor so small UI fonts become large & crystal-clear for OCR (capped at 3600px)
+    let scale: usize = if sw < 420 || sh < 180 {
+        3
+    } else if sw < 1400 && sh < 900 {
+        2
+    } else {
+        1
+    };
+    let mut dw = sw * scale;
+    let mut dh = sh * scale;
+    if dw > 3600 || dh > 3600 {
+        dw = sw;
+        dh = sh;
+    }
+
+    let pad = 28usize;
+    let out_w = dw + pad * 2;
+    let out_h = dh + pad * 2;
+    let mut out = vec![255u8; out_w * out_h * 4];
+
+    // 3. Bilinear upscale + dark-mode inversion + crisp luminance conversion
+    let mut gray = vec![255u8; dw * dh];
+    for dy in 0..dh {
+        let fy = if dh > 1 {
+            (dy as f32) * ((sh - 1) as f32) / ((dh - 1) as f32)
+        } else {
+            0.0
+        };
+        let sy0 = fy.floor() as usize;
+        let sy1 = (sy0 + 1).min(sh - 1);
+        let wy = fy - sy0 as f32;
+        let iwy = 1.0 - wy;
+
+        for dx in 0..dw {
+            let fx = if dw > 1 {
+                (dx as f32) * ((sw - 1) as f32) / ((dw - 1) as f32)
+            } else {
+                0.0
+            };
+            let sx0 = fx.floor() as usize;
+            let sx1 = (sx0 + 1).min(sw - 1);
+            let wx = fx - sx0 as f32;
+            let iwx = 1.0 - wx;
+
+            let p00 = (sy0 * sw + sx0) * 4;
+            let p01 = (sy0 * sw + sx1) * 4;
+            let p10 = (sy1 * sw + sx0) * 4;
+            let p11 = (sy1 * sw + sx1) * 4;
+
+            let b = (src.data[p00] as f32 * iwx + src.data[p01] as f32 * wx) * iwy
+                + (src.data[p10] as f32 * iwx + src.data[p11] as f32 * wx) * wy;
+            let g = (src.data[p00 + 1] as f32 * iwx + src.data[p01 + 1] as f32 * wx) * iwy
+                + (src.data[p10 + 1] as f32 * iwx + src.data[p11 + 1] as f32 * wx) * wy;
+            let r = (src.data[p00 + 2] as f32 * iwx + src.data[p01 + 2] as f32 * wx) * iwy
+                + (src.data[p10 + 2] as f32 * iwx + src.data[p11 + 2] as f32 * wx) * wy;
+
+            let mut l = 0.299 * r + 0.587 * g + 0.114 * b;
+            if invert_dark {
+                l = 255.0 - l;
+            }
+            // Gentle contrast stretch around midpoint to separate ink cleanly from background
+            let stretched = ((l - 128.0) * 1.28 + 128.0).clamp(0.0, 255.0);
+            gray[dy * dw + dx] = stretched as u8;
+        }
+    }
+
+    // 4. Gentle 3x3 unsharp mask to sharpen Vietnamese diacritical marks and small serif/sans glyphs
+    for dy in 0..dh {
+        let y_up = dy.saturating_sub(1);
+        let y_dn = (dy + 1).min(dh - 1);
+        for dx in 0..dw {
+            let x_lt = dx.saturating_sub(1);
+            let x_rt = (dx + 1).min(dw - 1);
+            let c = gray[dy * dw + dx] as i32;
+            let blur = (gray[y_up * dw + dx] as i32
+                + gray[y_dn * dw + dx] as i32
+                + gray[dy * dw + x_lt] as i32
+                + gray[dy * dw + x_rt] as i32)
+                / 4;
+            let sharp = (c + ((c - blur) * 3) / 4).clamp(0, 255) as u8;
+            let di = ((dy + pad) * out_w + (dx + pad)) * 4;
+            out[di] = sharp;
+            out[di + 1] = sharp;
+            out[di + 2] = sharp;
+            out[di + 3] = 255;
+        }
+    }
+
+    BgraBuffer {
+        width: out_w as u32,
+        height: out_h as u32,
+        data: out,
+    }
+}
+
+/// Runs high-accuracy offline OCR prioritizing Vietnamese (`vi-VN`/`vi`) first,
+/// with automatic Tesseract (`vie+eng`) fallback if installed and clean punctuation/UTF-8 normalization.
+pub fn run_windows_native_ocr(png_path: &std::path::Path) -> Result<OcrOutput, String> {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
@@ -1721,6 +1942,7 @@ pub fn run_windows_native_ocr(png_path: &std::path::Path) -> Result<String, Stri
 
     let ps_script = r#"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'Stop'
 $imgPath = $env:LEHA_OCR_IMG
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -1740,24 +1962,65 @@ function Await-WinRT($op, $resType) {
 [void][Windows.Media.Ocr.OcrEngine,Windows.Media.Ocr,ContentType=WindowsRuntime]
 [void][Windows.Media.Ocr.OcrResult,Windows.Media.Ocr,ContentType=WindowsRuntime]
 
-$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
-if ($null -eq $engine) {
-    $langs = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages
-    if ($langs.Count -gt 0) {
-        $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($langs[0])
+$langs = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages
+$chosenLang = $null
+foreach ($l in $langs) {
+    if ($l.LanguageTag -match '^vi(\-|$)') {
+        $chosenLang = $l
+        break
     }
+}
+
+$engine = $null
+$langTag = "unknown"
+if ($null -ne $chosenLang) {
+    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($chosenLang)
+    $langTag = $chosenLang.LanguageTag
+}
+
+# If Windows Vietnamese OCR pack is missing, check if local Tesseract with vie+eng is available
+if ($null -eq $engine) {
+    $tess = Get-Command tesseract -ErrorAction SilentlyContinue
+    if ($tess) {
+        $tessOut = & $tess.Source $imgPath stdout -l vie+eng --psm 6 2>$null
+        if ($LASTEXITCODE -eq 0 -and $tessOut) {
+            [Console]::Out.Write("LANG=tesseract-vie+eng`n" + ($tessOut -join "`r`n"))
+            exit 0
+        }
+    }
+}
+
+if ($null -eq $engine) {
+    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+    if ($null -ne $engine -and $null -ne $engine.RecognizerLanguage) {
+        $langTag = $engine.RecognizerLanguage.LanguageTag
+    }
+}
+if ($null -eq $engine -and $langs.Count -gt 0) {
+    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($langs[0])
+    $langTag = $langs[0].LanguageTag
 }
 if ($null -eq $engine) {
     throw "No Windows OCR language pack installed."
 }
+
 $file = Await-WinRT ([Windows.Storage.StorageFile]::GetFileFromPathAsync($imgPath)) ([Windows.Storage.StorageFile])
 $stream = Await-WinRT ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
 $decoder = Await-WinRT ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
 $bitmap = Await-WinRT ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
 $res = Await-WinRT ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+
 $lines = @()
-foreach ($ln in $res.Lines) { $lines += $ln.Text }
-[Console]::Out.Write(($lines -join "`r`n"))
+foreach ($ln in $res.Lines) {
+    $words = @()
+    foreach ($w in $ln.Words) { $words += $w.Text }
+    $joined = ($words -join ' ')
+    $joined = [regex]::Replace($joined, '\s+([,\.\:\;\!\?\)\]\%])', '$1')
+    $joined = [regex]::Replace($joined, '([\(\[])\s+', '$1')
+    $joined = [regex]::Replace($joined, '\s*/\s*', '/')
+    $lines += $joined.Trim()
+}
+[Console]::Out.Write("LANG=" + $langTag + "`n" + ($lines -join "`r`n"))
 "#;
 
     let output = Command::new("powershell.exe")
@@ -1776,8 +2039,29 @@ foreach ($ln in $res.Lines) { $lines += $ln.Text }
         });
     }
 
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    Ok(text)
+    let raw = String::from_utf8_lossy(&output.stdout).to_string();
+    let (lang_tag, body) = if let Some(rest) = raw.strip_prefix("LANG=") {
+        if let Some(nl) = rest.find('\n') {
+            (rest[..nl].trim().to_string(), rest[nl + 1..].trim().to_string())
+        } else {
+            (rest.trim().to_string(), String::new())
+        }
+    } else {
+        ("default".to_string(), raw.trim().to_string())
+    };
+    let used_vietnamese = lang_tag.to_ascii_lowercase().starts_with("vi")
+        || lang_tag.to_ascii_lowercase().contains("vie");
+
+    Ok(OcrOutput {
+        text: body,
+        lang_tag,
+        used_vietnamese,
+    })
+}
+
+/// Launches Windows Settings -> Language / Optional Features so the user can add the Vietnamese OCR pack in 1 click.
+pub fn open_windows_language_settings() {
+    open_url_in_browser("ms-settings:regionlanguage");
 }
 
 pub fn https_get_json(host: &str, path: &str, user_agent: &str) -> Result<String, String> {

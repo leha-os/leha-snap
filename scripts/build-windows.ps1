@@ -1,10 +1,10 @@
-# LEHA Snap v1.2.1 - Automated Windows Release Builder
+# LEHA Snap v1.3.0 - Automated Windows Release Builder
 # Copyright (c) 2026 Le Ha | Apache License 2.0
 
 $ErrorActionPreference = "Continue"
 
 $AppName     = "LEHA Snap"
-$AppVersion  = "1.2.1"
+$AppVersion  = "1.3.0"
 $OrigDir     = Split-Path -Parent $PSScriptRoot
 $OrigProfile = $env:USERPROFILE
 $OrigTemp    = $env:TEMP

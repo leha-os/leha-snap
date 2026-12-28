@@ -1,4 +1,4 @@
-//! Zero-crate dynamic GDI+ (gdiplus.dll) anti-aliased vector graphics, LEHA toolbar icons,
+//! Zero-crate dynamic GDI+ (gdiplus.dll) anti-aliased vector graphics, SF-Symbols-style toolbar icons,
 //! smooth annotations, and native Segoe UI Unicode text rendering.
 
 #![allow(dead_code, non_camel_case_types, non_snake_case)]
@@ -113,6 +113,7 @@ pub struct GdiPlus {
     font_family: *mut c_void,
     fmt_center: *mut c_void,
     fmt_left: *mut c_void,
+    fmt_right: *mut c_void,
 }
 
 #[inline]
@@ -166,10 +167,13 @@ impl GdiPlus {
                 std::mem::transmute(load_sym(hmod, b"GdipSetStringFormatLineAlign\0")?);
 
             let mut font_family: *mut c_void = null_mut();
-            let segoe = to_wide("Segoe UI");
-            if create_font_family(segoe.as_ptr(), null_mut(), &mut font_family) != 0 || font_family.is_null() {
-                let arial = to_wide("Arial");
-                create_font_family(arial.as_ptr(), null_mut(), &mut font_family);
+            let segoe_var = to_wide("Segoe UI Variable Text");
+            if create_font_family(segoe_var.as_ptr(), null_mut(), &mut font_family) != 0 || font_family.is_null() {
+                let segoe = to_wide("Segoe UI");
+                if create_font_family(segoe.as_ptr(), null_mut(), &mut font_family) != 0 || font_family.is_null() {
+                    let arial = to_wide("Arial");
+                    create_font_family(arial.as_ptr(), null_mut(), &mut font_family);
+                }
             }
 
             let mut fmt_center: *mut c_void = null_mut();
@@ -183,7 +187,14 @@ impl GdiPlus {
             create_str_fmt(0, 0, &mut fmt_left);
             if !fmt_left.is_null() {
                 set_str_align(fmt_left, 0);      // Left
-                set_str_line_align(fmt_left, 0); // Top
+                set_str_line_align(fmt_left, 1); // Vertically centered for crisp UI rows
+            }
+
+            let mut fmt_right: *mut c_void = null_mut();
+            create_str_fmt(0, 0, &mut fmt_right);
+            if !fmt_right.is_null() {
+                set_str_align(fmt_right, 2);      // Right
+                set_str_line_align(fmt_right, 1); // Vertically centered
             }
 
             Ok(Self {
@@ -228,20 +239,40 @@ impl GdiPlus {
                 font_family,
                 fmt_center,
                 fmt_left,
+                fmt_right,
             })
         }
     }
 
+    /// Creates a crisp GDI+ drawing context using ClearTypeGridFit (5) for opaque surfaces.
     pub fn with_hdc<F>(&self, hdc: HDC, f: F)
+    where
+        F: FnOnce(&GpCanvas<'_>),
+    {
+        self.with_hdc_mode(hdc, true, f);
+    }
+
+    /// Creates a GDI+ drawing context for per-pixel alpha layered surfaces using AntiAliasGridFit (3)
+    /// so text stays razor-sharp with intact transparency.
+    pub fn with_hdc_layered<F>(&self, hdc: HDC, f: F)
+    where
+        F: FnOnce(&GpCanvas<'_>),
+    {
+        self.with_hdc_mode(hdc, false, f);
+    }
+
+    fn with_hdc_mode<F>(&self, hdc: HDC, clear_type: bool, f: F)
     where
         F: FnOnce(&GpCanvas<'_>),
     {
         unsafe {
             let mut g: *mut c_void = null_mut();
             if (self.create_from_hdc)(hdc, &mut g) == 0 && !g.is_null() {
-                (self.set_smoothing)(g, 4);     // SmoothingModeAntiAlias
-                (self.set_pixel_offset)(g, 4);  // PixelOffsetModeHighQuality
-                (self.set_text_hint)(g, 4);     // TextRenderingHintAntiAlias
+                (self.set_smoothing)(g, 4);    // SmoothingModeAntiAlias
+                (self.set_pixel_offset)(g, 4); // PixelOffsetModeHighQuality
+                // 5 = TextRenderingHintClearTypeGridFit (sharpest LCD text on opaque backgrounds)
+                // 3 = TextRenderingHintAntiAliasGridFit (sharpest grid-fitted text on alpha surfaces)
+                (self.set_text_hint)(g, if clear_type { 5 } else { 3 });
                 let canvas = GpCanvas { gp: self, g };
                 f(&canvas);
                 (self.delete_graphics)(g);
@@ -266,6 +297,9 @@ impl Drop for GdiPlus {
             }
             if !self.fmt_left.is_null() {
                 (self.delete_str_fmt)(self.fmt_left);
+            }
+            if !self.fmt_right.is_null() {
+                (self.delete_str_fmt)(self.fmt_right);
             }
             if !self.font_family.is_null() {
                 (self.delete_font_family)(self.font_family);
@@ -483,23 +517,37 @@ impl<'a> GpCanvas<'a> {
     }
 
     pub fn draw_text(&self, text: &str, rect: GpRectF, size_px: f32, bold: bool, centered: bool, color: Color) {
+        let fmt = if centered { self.gp.fmt_center } else { self.gp.fmt_left };
+        self.draw_text_fmt(text, rect, size_px, bold, fmt, color);
+    }
+
+    pub fn draw_text_right(&self, text: &str, rect: GpRectF, size_px: f32, bold: bool, color: Color) {
+        self.draw_text_fmt(text, rect, size_px, bold, self.gp.fmt_right, color);
+    }
+
+    fn draw_text_fmt(&self, text: &str, rect: GpRectF, size_px: f32, bold: bool, fmt: *mut c_void, color: Color) {
         if text.is_empty() || self.gp.font_family.is_null() {
             return;
         }
+        let snapped = GpRectF {
+            x: rect.x.round(),
+            y: rect.y.round(),
+            w: rect.w.round(),
+            h: rect.h.round(),
+        };
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {
             let mut font: *mut c_void = null_mut();
             let style = if bold { 1 } else { 0 };
-            if (self.gp.create_font)(self.gp.font_family, size_px.max(8.0), style, 2, &mut font) == 0 && !font.is_null() {
+            if (self.gp.create_font)(self.gp.font_family, size_px.round().max(9.0), style, 2, &mut font) == 0 && !font.is_null() {
                 let mut brush: *mut c_void = null_mut();
                 if (self.gp.create_solid_fill)(argb(color), &mut brush) == 0 && !brush.is_null() {
-                    let fmt = if centered { self.gp.fmt_center } else { self.gp.fmt_left };
                     (self.gp.draw_string)(
                         self.g,
                         wide.as_ptr(),
                         wide.len() as i32,
                         font,
-                        &rect,
+                        &snapped,
                         fmt,
                         brush,
                     );
@@ -580,8 +628,9 @@ impl<'a> GpCanvas<'a> {
                         Color::rgba(255, 255, 255, 230)
                     };
                     let off = (px * 0.08).max(1.5);
-                    let r_sh = GpRectF { x: origin.x as f32 + off, y: origin.y as f32 + off, w: 3000.0, h: 400.0 };
-                    let r_fg = GpRectF { x: origin.x as f32, y: origin.y as f32, w: 3000.0, h: 400.0 };
+                    let box_h = (px * 1.45).max(24.0);
+                    let r_sh = GpRectF { x: origin.x as f32 + off, y: origin.y as f32 + off, w: 3000.0, h: box_h };
+                    let r_fg = GpRectF { x: origin.x as f32, y: origin.y as f32, w: 3000.0, h: box_h };
                     self.draw_text(content, r_sh, px, true, false, shadow);
                     self.draw_text(content, r_fg, px, true, false, *color);
                 }
@@ -662,7 +711,7 @@ impl<'a> GpCanvas<'a> {
         self.fill_polygon(&diamond, Color::rgba(224, 188, 122, alpha));
     }
 
-    /// Draws sleek anti-aliased LEHA vector icons for all 15 toolbar buttons.
+    /// Draws sleek anti-aliased SF-Symbols / macOS style vector icons for all 15 toolbar buttons.
     pub fn draw_tool_icon(&self, index: usize, rect: Rect, fg: Color, bg: Color, ui_scale: f32) {
         let n = rect.normalized();
         let cx = (n.x1 + n.x2) as f32 * 0.5;

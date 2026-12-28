@@ -1,4 +1,4 @@
-//! LEHA Snap - Ultra-lightweight native screenshot capture and annotation tool.
+//! LEHA Snap - Ultra-lightweight native Windows screenshot, OCR, and annotation studio.
 //! Copyright (c) 2026 Le Ha. Licensed under the Apache License 2.0.
 
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
@@ -25,7 +25,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
 
     if args.is_empty() {
-        return match platform::run_gui(false) {
+        return match platform::run_gui(false, false) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("{} error: {}", APP_NAME, err);
@@ -44,13 +44,32 @@ fn main() -> ExitCode {
             print_help();
             ExitCode::SUCCESS
         }
-        "--capture" => match platform::run_gui(true) {
+        "--capture" => match platform::run_gui(true, false) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("Capture error: {}", err);
                 ExitCode::FAILURE
             }
         },
+        "--settings" => match platform::run_gui(false, true) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("Settings error: {}", err);
+                ExitCode::FAILURE
+            }
+        },
+        "--show-tray" => {
+            let mut cfg = AppConfig::load_default();
+            cfg.hide_tray_icon = false;
+            let _ = cfg.save_default();
+            match platform::run_gui(false, true) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("{} error: {}", APP_NAME, err);
+                    ExitCode::FAILURE
+                }
+            }
+        }
         "--check-update" => {
             match check_for_updates() {
                 UpdateStatus::UpToDate { current } => {
@@ -110,12 +129,14 @@ fn main() -> ExitCode {
 }
 
 fn print_help() {
-    println!("{} v{} - Ultra-Lightweight Screenshot & Annotation Tool", APP_NAME, APP_VERSION);
+    println!("{} v{} - Native Screenshot, OCR & Annotation Studio", APP_NAME, APP_VERSION);
     println!("{} | {}", APP_COPYRIGHT, APP_LICENSE);
     println!();
     println!("USAGE:");
-    println!("  leha-snap                       Start in system tray (Hotkey: Ctrl+Shift+A)");
-    println!("  leha-snap --capture             Immediately launch region capture overlay");
+    println!("  leha-snap                       Start background service (or open Settings if already running)");
+    println!("  leha-snap --capture             Launch region capture overlay immediately");
+    println!("  leha-snap --settings            Open Preferences & Hotkeys window");
+    println!("  leha-snap --show-tray           Re-enable system tray icon and open Preferences");
     println!("  leha-snap --check-update        Check GitHub Releases for a newer version");
     println!("  leha-snap --backup-config FILE  Export validated settings to JSON");
     println!("  leha-snap --restore-config FILE Import and validate settings from JSON");

@@ -7,11 +7,13 @@
 </p>
 
 <p align="center">
-  <strong>120 FPS Frosted-Glass Native Rust Screenshot, Window Snap &amp; OCR Studio</strong><br/>
-  Version <strong>1.2.1</strong> &bull; Per-Monitor DPI v2 1:1 Sharpness &bull; Hover Window Capture &bull; Native Offline OCR &bull; EN/VI
+  <strong>Ultra-Lightweight Native Windows Screenshot, Window Snap, VI/EN OCR &amp; Frosted-Glass Annotation Studio</strong><br/>
+  Version <strong>1.3.0</strong> &bull; Zero-Copy Instant Clipboard &bull; ClearType Sharp UI &bull; Silent Windows Service Mode &bull; EN/VI
 </p>
 
 ---
+
+## Interface Showcase
 
 ## Screenshots
 
@@ -45,63 +47,79 @@
 
 ---
 
-## Key Features
+---
 
-- **1:1 Native Physical-Pixel Sharpness & 120 FPS Frosted-Glass UI:** Embedded Per-Monitor DPI v2 manifest (`PerMonitorV2`), persistent hardware double-buffered `DibSurface` pipeline, live 2x-downsampled LEHA frosted-glass blur, anti-aliased GDI+ LEHA vector icons, and smooth animations.
-- **Distinctive Original 4-Zone LEHA Floating Dock:** Ergonomic original layout organizing Smart Pro Tools (`OCR`, `Pin`, `Batch`, `Settings`), Callouts (`#1`, `Arrow`, `Text`, `Highlighter`), Shapes/Privacy (`Rect`, `Oval`, `Line`, `Pen`, `Mosaic`, `Move`), and History/Output (`Undo`, `Redo`, `Save`, `Copy CTA`, `Close`), paired with a floating Style Sub-Capsule featuring a left-aligned Size Stepper, 7 jewel swatches, and a 1-click `EN/VI` language switcher.
-- **Smart Hover Window Capture (`Ctrl+Shift+W`) & Click-to-Snap:** Enumerates visible desktop windows in exact Z-order via DWM extended frame bounds (`dwmapi.dll`), highlights the window under your cursor in real time with its title and exact pixel dimensions, and captures it cleanly with a single click.
-- **Native Offline OCR (`Ctrl+Shift+O` or Dock `OCR`):** Recognizes text inside any selected region using built-in Windows 10/11 OCR (`Windows.Media.Ocr.OcrEngine`) in a background worker thread and automatically copies Unicode text directly to your clipboard.
-- **One-Key Full-Page Scrolling Capture (`Ctrl+Shift+L`):** Automatically targets the current monitor's work area (excluding the taskbar), scrolls smoothly in 2-phase settled steps, and stitches a crisp 1:1 full-page image.
-- **Batch Multi-Capture & Paste All (`Ctrl+Shift+B`):** Floating glass Batch Pill accumulates Region, Window, Fullscreen, Edited, or Scrolling shots and syncs the clipboard so a single `Ctrl+V` pastes everything — switchable between `Files` (`CF_HDROP`) and `Strip` (`CF_DIB`).
-- **LEHA Rounded Settings Window (`EN/VI`):** Frameless layered rounded glass preferences window with LEHA window-control close button, 8 customizable global hotkeys, 5 independent live size steppers (`Toolbar`, `Text`, `Auto-Number`, `Stroke`, `Mosaic`), and **Start with Windows** enabled by default (`HKCU\...\Run`).
-- **Multi-DPI Windows Installer:** Bundles native `100%`, `150%`, `200%`, and `250%` DPI wizard banners so the installer sidebar renders razor-sharp on 2K/3K/4K displays.
+## Core Engineering Highlights
+
+- **Instant Zero-Copy Clipboard Pipeline:** Quick Region (`Alt+F8`), Quick Window (`Alt+F7`), and Quick Fullscreen (`Alt+F6`) hide the overlay immediately and transfer selected pixels straight from DIBSection memory into `CF_DIB` without intermediate buffer copies or blocking animations.
+- **Per-Monitor DPI v2 1:1 Sharpness & ClearType Typography:** Embedded `PerMonitorV2` application manifest, 4-surface hardware `BitBlt` compositor, `TextRenderingHintClearTypeGridFit` on opaque overlays, and `TextRenderingHintAntiAliasGridFit` on layered glass windows.
+- **High-Accuracy Offline Vietnamese/English OCR (`Alt+O`):** Automatically upscales small text crops (`2x–3x`), inverts dark-mode UI regions, applies a 3×3 unsharp filter to preserve Vietnamese diacritics, and prioritizes the native Windows Vietnamese OCR engine (`vi-VN`/`vi`) with automatic local Tesseract (`vie+eng`) fallback and punctuation normalization.
+- **Custom Frosted-Glass Tray Menu & Windows-Style Rounded Preferences:** Replaces legacy Win32 menus with a frameless rounded obsidian glass popup menu and a rounded layered Preferences window featuring Windows top-right controls, 9 customizable global hotkeys, 5 independent live size steppers, and 1-click `EN/VI` switching.
+- **Silent Native Windows Background Service Mode:** Starts automatically with Windows (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), supports hiding the system tray icon cleanly (`Hide Tray Icon`) for a zero-clutter taskbar (re-launching `leha-snap.exe` wakes Preferences instantly), and includes a **HUD Notifications** toggle plus compact auto-dismissing scrolling status pills.
 
 ---
 
-## Default Global Hotkeys (All Customizable)
+## Pro Capabilities
 
-| Action | Default Shortcut |
-| :--- | :--- |
-| Region/Window Capture + Floating Dock | `Ctrl+Shift+A` |
-| Quick Region Capture + Instant Auto-Copy | `Ctrl+Shift+Q` |
-| Window Under Mouse Capture | `Ctrl+Shift+W` |
-| Fullscreen Capture + Floating Dock | `Ctrl+Shift+F` |
-| Instant Fullscreen Capture + Auto-Copy | `Ctrl+Shift+C` |
-| OCR Region + Auto-Copy Text | `Ctrl+Shift+O` |
-| Toggle Batch Multi-Capture & Paste All | `Ctrl+Shift+B` |
-| Scrolling Full-Page Capture (Current Screen) | `Ctrl+Shift+L` |
+### Smart Hover Window Capture & Native Offline VI/EN OCR
+![Hover Window Capture and Offline OCR](assets/screenshots/04-feature-hover-window-ocr.png)
+
+### Batch Multi-Capture Paste All & Auto-Scrolling Full-Page Capture
+![Batch Multi-Capture and Scrolling Full-Page](assets/screenshots/05-feature-batch-scrolling.png)
+
+### Preferences Studio & Custom Frosted-Glass Tray Menu
+![Preferences Studio and Custom Frosted-Glass Tray Menu](assets/screenshots/06-feature-settings-tray-pro.png)
+
+### Always-on-Top Pinned Screenshots & 4x Pixel Magnifier + HEX Picker
+![Pinned Screenshots and Pixel Magnifier](assets/screenshots/07-feature-pin-magnifier.png)
+
+---
+
+## Default Global Hotkeys (Exact Order, Fully Customizable)
+
+| # | Action | Default Shortcut |
+| :-: | :--- | :--- |
+| 1 | Quick Region (Auto-Copy) | `Alt+F8` |
+| 2 | Region + Floating Dock | `Ctrl+Alt+F8` |
+| 3 | Quick Window (Auto-Copy) | `Alt+F7` |
+| 4 | Window + Floating Dock | `Ctrl+Alt+F7` |
+| 5 | Quick Fullscreen (Auto-Copy) | `Alt+F6` |
+| 6 | Fullscreen + Floating Dock | `Ctrl+Alt+F6` |
+| 7 | Full-Page Scrolling Capture | `Alt+F9` |
+| 8 | Batch Capture & Paste All | `Alt+F10` |
+| 9 | Quick OCR (Auto-Copy Text) | `Alt+O` |
 
 ### Overlay Shortcuts
 
 | Action | Shortcut |
 | :--- | :--- |
-| Copy Selection to Clipboard | `Enter`, `Ctrl+C`, or `Double-Click` |
+| Instant Copy Selection to Clipboard | `Enter`, `Ctrl+C`, or `Double-Click` |
 | Save Selection as Lossless PNG | `Ctrl+S` |
-| Pin Floating Screenshot on Screen | `Ctrl+P` |
-| Adjust Active Tool Size (Text/Number/Stroke/Blur) | `Mouse Wheel` or `[`/`]` |
+| Pin Floating Preview on Screen | `Ctrl+P` |
+| Adjust Active Tool Size (Font/Number/Stroke/Mosaic) | `Mouse Wheel` or `[`/`]` |
 | Adjust Floating Dock Scale (`70%–160%`) | `Ctrl+Mouse Wheel` or `Ctrl+Plus/Minus` |
-| Toggle Pixel Magnifier/Copy HEX Color | `M`/`Alt+C` |
+| Toggle Pixel Magnifier/Copy Pixel HEX | `M`/`Alt+C` |
 | Undo/Redo Annotation | `Ctrl+Z`/`Ctrl+Y` |
-| Cancel & Close Overlay | `Esc` or `Right-Click` |
+| Cancel & Dismiss Overlay | `Esc` or `Right-Click` |
 
 ---
 
 ## Download & Install
 
-> Verify file integrity using `SHA256SUMS.txt`.
+Verify file integrity using `SHA256SUMS.txt`.
 
-1. **Windows Installer (Recommended):** Download `LEHA-Snap-Setup-1.2.1.exe` from [GitHub Releases](https://github.com/leha-os/leha-snap/releases/latest) and run the installer.
-2. **Windows Portable:** Download `LEHA-Snap-1.2.1-portable.zip`, extract, and launch `leha-snap.exe`.
-3. **Instant Offline Studio (Any OS):** Double-click `LEHA-Snap-Studio.html` to open directly in Edge, Chrome, or Firefox.
+1. **Windows Installer (Recommended):** Download `LEHA-Snap-Setup-1.3.0.exe` from [GitHub Releases](https://github.com/leha-os/leha-snap/releases/latest) and run setup.
+2. **Windows Portable:** Download `LEHA-Snap-1.3.0-portable.zip`, extract, and launch `leha-snap.exe`.
+3. **Instant Offline Studio (Any OS):** Open `LEHA-Snap-Studio.html` directly in Edge, Chrome, or Firefox.
 
 ---
 
-## How to Build from Source
+## Build from Source
 
 ### Windows (One-Click Automated Build)
-Double-click **`BUILD-WINDOWS.bat`**. The script automatically handles spaced usernames, runs `cargo test`, builds `leha-snap-1.2.1.exe`, packages the Portable ZIP & Inno Setup EXE, and writes `dist\SHA256SUMS.txt`.
+Double-click **`BUILD-WINDOWS.bat`**. The script automatically handles spaced Windows usernames, runs `cargo test`, builds `leha-snap-1.3.0.exe`, packages the Portable ZIP and multi-DPI Inno Setup installer, and generates `dist\SHA256SUMS.txt`.
 
-### Linux/macOS
+### Linux
 ```bash
 chmod +x build-unix.sh
 ./build-unix.sh

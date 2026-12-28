@@ -2,7 +2,7 @@
 
 pub const APP_NAME: &str = "LEHA Snap";
 pub const APP_SLUG: &str = "leha-snap";
-pub const APP_VERSION: &str = "1.2.1";
+pub const APP_VERSION: &str = "1.3.0";
 pub const APP_AUTHOR: &str = "Le Ha";
 pub const APP_COPYRIGHT: &str = "Copyright (c) 2026 Le Ha";
 pub const APP_LICENSE: &str = "Apache License 2.0";
@@ -31,8 +31,8 @@ impl SemVer {
     pub fn current() -> Self {
         Self::parse(APP_VERSION).unwrap_or(Self {
             major: 1,
-            minor: 2,
-            patch: 1,
+            minor: 3,
+            patch: 0,
         })
     }
 
@@ -48,15 +48,19 @@ mod tests {
     #[test]
     fn parses_and_compares_semver() {
         assert_eq!(
-            SemVer::parse("v1.3.0"),
+            SemVer::parse("v2.4.1"),
             Some(SemVer {
-                major: 1,
-                minor: 3,
-                patch: 0
+                major: 2,
+                minor: 4,
+                patch: 1
             })
         );
         let cur = SemVer::current();
-        let next = SemVer { major: cur.major, minor: cur.minor, patch: cur.patch + 1 };
+        let next = SemVer {
+            major: cur.major,
+            minor: cur.minor,
+            patch: cur.patch + 1,
+        };
         assert!(next.is_newer_than(cur));
         assert!(!SemVer::parse(APP_VERSION).unwrap().is_newer_than(cur));
         assert_eq!(SemVer::parse("invalid"), None);

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_VERSION="1.2.1"
+APP_VERSION="1.3.0"
 echo "=== LEHA Snap v${APP_VERSION} - Unix Build & Test ==="
 
 if ! command -v cargo >/dev/null 2>&1; then

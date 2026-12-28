@@ -1,4 +1,4 @@
-//! Platform abstraction layer for native OS capture, hardware-accelerated GDI+ rendering, clipboard, and windowing.
+//! Platform abstraction layer for native OS capture, GDI+ rendering, OCR, clipboard, and windowing.
 
 #[cfg(target_os = "windows")]
 pub mod win32_ffi;
@@ -10,7 +10,7 @@ pub mod gdiplus;
 pub mod win32_app;
 
 #[cfg(not(target_os = "windows"))]
-pub fn run_gui(_immediate_capture: bool) -> Result<(), String> {
+pub fn run_gui(_immediate_capture: bool, _open_settings: bool) -> Result<(), String> {
     eprintln!(
         "{} v{} ({})",
         crate::version::APP_NAME,
@@ -23,6 +23,6 @@ pub fn run_gui(_immediate_capture: bool) -> Result<(), String> {
 }
 
 #[cfg(target_os = "windows")]
-pub fn run_gui(immediate_capture: bool) -> Result<(), String> {
-    win32_app::run(immediate_capture)
+pub fn run_gui(immediate_capture: bool, open_settings: bool) -> Result<(), String> {
+    win32_app::run(immediate_capture, open_settings)
 }

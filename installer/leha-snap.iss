@@ -2,7 +2,7 @@
 ; Copyright (c) 2026 Le Ha - Licensed under Apache License 2.0
 
 #define MyAppName "LEHA Snap"
-#define MyAppVersion "1.2.1"
+#define MyAppVersion "1.3.0"
 #define MyAppPublisher "Le Ha"
 #define MyAppURL "https://github.com/leha-os/leha-snap"
 #define MyAppExeName "leha-snap.exe"
