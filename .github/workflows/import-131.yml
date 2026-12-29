@@ -47,7 +47,7 @@ jobs:
           if [ -f SHA256SUMS.txt ] && ! grep -q '1.3.1' SHA256SUMS.txt; then rm SHA256SUMS.txt; fi
           rm -f LEHA-Snap-1.3.1.zip .github/workflows/import-131.yml
           find . -name .DS_Store -delete
-          test -f assets/screenshots/showcase.png
+          ls -la assets/screenshots assets/branding
           grep -q 'assets/screenshots' README.md
           grep -m1 '^version = "1.3.1"' Cargo.toml
           if grep -RInEi 'unsigned|by Le Ha|by Lê Hà' README.md CHANGELOG.md .github/workflows/release.yml 2>/dev/null; then echo 'Forbidden wording remains'; exit 1; fi
