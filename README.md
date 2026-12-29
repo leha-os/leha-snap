@@ -83,10 +83,10 @@
 
 ## Download & Install
 
-zip`). Always verify integrity using `SHA256SUMS.txt`. Open-source code signing via SignPath Foundation can be enabled once the public repository is onboarded.
+Always verify integrity using `SHA256SUMS.txt`. Open-source code signing via SignPath Foundation can be enabled once the public repository is onboarded.
 
-1. **Windows Installer (Recommended):** Download `LEHA-Snap-Setup-1.3.exe` from [GitHub Releases](https://github.com/leha-os/leha-snap/releases/latest) and run setup.
-2. **Windows Portable:** Download `LEHA-Snap-1.3.zip`, extract, and launch `leha-snap.exe`.
+1. **Windows Installer (Recommended):** Download `LEHA-Snap-Setup-1.3.1.exe` from [GitHub Releases](https://github.com/leha-os/leha-snap/releases/latest) and run setup.
+2. **Windows Portable:** Download `LEHA-Snap-1.3.1.zip`, extract, and launch `leha-snap.exe`.
 3. **Instant Offline Studio (Any OS):** Open `LEHA-Snap-Studio.html` directly in Edge, Chrome, or Firefox.
 
 ---
@@ -94,7 +94,7 @@ zip`). Always verify integrity using `SHA256SUMS.txt`. Open-source code signing 
 ## Build from Source
 
 ### Windows (One-Click Automated Build)
-Double-click **`BUILD-WINDOWS.bat`**. The script automatically handles spaced Windows usernames, runs `cargo test`, builds `leha-snap-1.3.exe`, packages the Portable ZIP and multi-DPI Inno Setup installer, and generates `dist\SHA256SUMS.txt`.
+Double-click **`BUILD-WINDOWS.bat`**. The script automatically handles spaced Windows usernames, runs `cargo test`, builds `leha-snap-1.3.1.exe`, packages the Portable ZIP and multi-DPI Inno Setup installer, and generates `dist\SHA256SUMS.txt`.
 
 ### Linux/macOS
 ```bash
