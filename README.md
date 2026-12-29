@@ -8,44 +8,21 @@
 
 <p align="center">
   <strong>Ultra-Lightweight Native Windows Screenshot, Window Snap, VI/EN OCR &amp; Frosted-Glass Annotation Studio</strong><br/>
-  Version <strong>1.3.0</strong> &bull; Zero-Copy Instant Clipboard &bull; ClearType Sharp UI &bull; Silent Windows Service Mode &bull; EN/VI
+  Version <strong>1.3.1</strong> &bull; Zero-Copy Instant Clipboard &bull; ClearType Sharp UI &bull; Silent Windows Service Mode &bull; EN/VI
 </p>
 
 ---
 
 ## Interface Showcase
 
-## Screenshots
+### Dark Frosted-Glass Mode (120 FPS)
+![LEHA Snap Dark Mode](assets/screenshots/01-hero-showcase-dark.png)
 
-### Hero Showcase — Dark
+### Pearl Light Frosted-Glass Mode (VI/EN)
+![LEHA Snap Light Mode](assets/screenshots/02-hero-showcase-light.png)
 
-![LEHA Snap Hero Showcase Dark](assets/screenshots/01-hero-showcase-dark.png)
-
-### Hero Showcase — Light
-
-![LEHA Snap Hero Showcase Light](assets/screenshots/02-hero-showcase-light.png)
-
-### Toolbar Anatomy — Floating Dock
-
-![LEHA Snap Toolbar Anatomy](assets/screenshots/03-toolbar-anatomy-pro.png)
-
-### Hover Window Capture & OCR
-
-![LEHA Snap Hover Window Capture and OCR](assets/screenshots/04-feature-hover-window-ocr.png)
-
-### Batch Capture & Scrolling Capture
-
-![LEHA Snap Batch and Scrolling Capture](assets/screenshots/05-feature-batch-scrolling.png)
-
-### LEHA Rounded Settings
-
-![LEHA Rounded Settings](assets/screenshots/06-feature-settings.png)
-
-### Pin & Magnifier
-
-![LEHA Snap Pin and Magnifier](assets/screenshots/07-feature-pin-magnifier.png)
-
----
+### Original 4-Zone LEHA Executive Dock
+![LEHA Snap 4-Zone Frosted-Glass Dock](assets/screenshots/03-toolbar-anatomy-pro.png)
 
 ---
 
@@ -106,10 +83,10 @@
 
 ## Download & Install
 
-Verify file integrity using `SHA256SUMS.txt`.
+zip`). Always verify integrity using `SHA256SUMS.txt`. Open-source code signing via SignPath Foundation can be enabled once the public repository is onboarded.
 
-1. **Windows Installer (Recommended):** Download `LEHA-Snap-Setup-1.3.0.exe` from [GitHub Releases](https://github.com/leha-os/leha-snap/releases/latest) and run setup.
-2. **Windows Portable:** Download `LEHA-Snap-1.3.0-portable.zip`, extract, and launch `leha-snap.exe`.
+1. **Windows Installer (Recommended):** Download `LEHA-Snap-Setup-1.3.exe` from [GitHub Releases](https://github.com/leha-os/leha-snap/releases/latest) and run setup.
+2. **Windows Portable:** Download `LEHA-Snap-1.3.zip`, extract, and launch `leha-snap.exe`.
 3. **Instant Offline Studio (Any OS):** Open `LEHA-Snap-Studio.html` directly in Edge, Chrome, or Firefox.
 
 ---
@@ -117,9 +94,9 @@ Verify file integrity using `SHA256SUMS.txt`.
 ## Build from Source
 
 ### Windows (One-Click Automated Build)
-Double-click **`BUILD-WINDOWS.bat`**. The script automatically handles spaced Windows usernames, runs `cargo test`, builds `leha-snap-1.3.0.exe`, packages the Portable ZIP and multi-DPI Inno Setup installer, and generates `dist\SHA256SUMS.txt`.
+Double-click **`BUILD-WINDOWS.bat`**. The script automatically handles spaced Windows usernames, runs `cargo test`, builds `leha-snap-1.3.exe`, packages the Portable ZIP and multi-DPI Inno Setup installer, and generates `dist\SHA256SUMS.txt`.
 
-### Linux
+### Linux/macOS
 ```bash
 chmod +x build-unix.sh
 ./build-unix.sh

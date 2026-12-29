@@ -733,16 +733,30 @@ pub enum ScrollStepOutcome {
     LimitReached,
 }
 
-/// Pure-Rust pixel-accurate 1:1 vertical scrolling capture stitcher.
-/// Preserves native physical resolution with zero resampling blur and ignores sticky headers/footers.
+#[derive(Debug, Clone, Copy)]
+struct ScrollViewport {
+    sx1: usize,
+    sy1: usize,
+    sx2: usize,
+    sy2: usize,
+}
+
+/// Pure-Rust pixel-accurate 1:1 vertical scrolling full-page stitcher.
+/// Automatically detects the exact scrolling viewport (excluding fixed browser chrome, sticky headers/footers,
+/// and fixed left/right sidebars), matches vertical scroll deltas with edge-weighted full-overlap alignment,
+/// and extends static sidebar columns seamlessly with their per-column median background color.
 pub struct ScrollingStitcher {
     pub width: u32,
     pub frame_height: u32,
     pub stitched_data: Vec<u8>,
     pub stitched_height: u32,
+    first_frame: Vec<u8>,
     last_frame: Vec<u8>,
     footer_strip: Vec<u8>,
-    footer_rows: u32,
+    footer_rows: usize,
+    viewport: Option<ScrollViewport>,
+    sidebar_fill_row: Vec<u8>,
+    last_dy: Option<usize>,
     pub frame_count: u32,
     pub max_height: u32,
 }
@@ -751,22 +765,18 @@ impl ScrollingStitcher {
     pub fn new(first_frame: BgraBuffer, max_height: u32) -> Self {
         let w = first_frame.width;
         let h = first_frame.height;
-        let footer_rows = ((h as f32) * 0.10).round().clamp(0.0, 96.0) as u32;
-        let body_rows = h.saturating_sub(footer_rows).max(1);
-        let row_bytes = (w as usize) * 4;
-
-        let body_bytes = (body_rows as usize) * row_bytes;
-        let stitched_data = first_frame.data[..body_bytes].to_vec();
-        let footer_strip = first_frame.data[body_bytes..].to_vec();
-
         Self {
             width: w,
             frame_height: h,
-            stitched_data,
-            stitched_height: body_rows,
+            stitched_data: Vec::new(),
+            stitched_height: h,
+            first_frame: first_frame.data.clone(),
             last_frame: first_frame.data,
-            footer_strip,
-            footer_rows,
+            footer_strip: Vec::new(),
+            footer_rows: 0,
+            viewport: None,
+            sidebar_fill_row: Vec::new(),
+            last_dy: None,
             frame_count: 1,
             max_height: max_height.max(h),
         }
@@ -776,138 +786,138 @@ impl ScrollingStitcher {
         if next.width != self.width || next.height != self.frame_height {
             return ScrollStepOutcome::EndOfPage;
         }
-        if self.stitched_height + self.footer_rows >= self.max_height {
+        let w = self.width as usize;
+        let h = self.frame_height as usize;
+        if w < 64 || h < 80 {
+            return ScrollStepOutcome::EndOfPage;
+        }
+        if self.stitched_height as usize + self.footer_rows >= self.max_height as usize {
             return ScrollStepOutcome::LimitReached;
         }
 
-        let w = self.width as usize;
-        let h = self.frame_height as usize;
-        let top_skip = ((h as f32) * 0.15).round() as usize;
-        let bot_skip = (self.footer_rows as usize).max(((h as f32) * 0.10).round() as usize);
-        let left_skip = (w / 20).min(48);
-        let right_skip = (w / 10).min(36);
-
-        if top_skip + bot_skip + 28 >= h || left_skip + right_skip + 16 >= w {
-            return ScrollStepOutcome::EndOfPage;
-        }
-
-        let x_start = left_skip;
-        let x_end = w - right_skip;
-
-        // 1. Check if page has stopped moving (dy == 0)
-        let same_sad = measure_region_sad(
-            &self.last_frame,
-            &next.data,
-            w,
-            top_skip,
-            top_skip,
-            h - top_skip - bot_skip,
-            x_start,
-            x_end,
-            8,
-            8,
-        );
-        if same_sad < 1.8 {
-            return ScrollStepOutcome::EndOfPage;
-        }
-
-        // 2. Coarse search over vertical scroll delta dy
-        let max_dy = (h - top_skip - bot_skip).saturating_sub(24);
-        let min_dy = 12usize.min(max_dy);
-        if max_dy <= min_dy {
-            return ScrollStepOutcome::EndOfPage;
-        }
-
-        let mut best_coarse: Vec<(f32, usize)> = Vec::new();
-        let mut dy = min_dy;
-        while dy <= max_dy {
-            let ov_h = (h - top_skip - bot_skip - dy).min(180);
-            let sad = measure_region_sad(
-                &self.last_frame,
-                &next.data,
-                w,
-                top_skip + dy,
-                top_skip,
-                ov_h,
-                x_start,
-                x_end,
-                6,
-                (ov_h / 8).max(1),
-            );
-            best_coarse.push((sad, dy));
-            dy += 4;
-        }
-        best_coarse.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-
-        // 3. Fine 1-pixel refinement around top 4 coarse candidates
-        let mut best_dy = 0usize;
-        let mut best_sad = f32::MAX;
-        for &(_, cand) in best_coarse.iter().take(4) {
-            let lo = cand.saturating_sub(4).max(min_dy);
-            let hi = (cand + 4).min(max_dy);
-            for test_dy in lo..=hi {
-                let ov_h = (h - top_skip - bot_skip - test_dy).min(200);
-                let sad = measure_region_sad(
-                    &self.last_frame,
-                    &next.data,
-                    w,
-                    top_skip + test_dy,
-                    top_skip,
-                    ov_h,
-                    x_start,
-                    x_end,
-                    3,
-                    (ov_h / 16).max(1),
-                );
-                if sad < best_sad {
-                    best_sad = sad;
-                    best_dy = test_dy;
-                }
+        // Initialize viewport on the first actual scroll step by diffing frame_0 vs frame_1
+        let vp = match self.viewport {
+            Some(existing) => existing,
+            None => {
+                let Some(detected) = detect_scroll_viewport(&self.last_frame, &next.data, w, h) else {
+                    return ScrollStepOutcome::EndOfPage;
+                };
+                self.init_from_viewport(detected);
+                detected
             }
-        }
+        };
 
-        if best_dy == 0 || best_sad > 18.0 {
+        // Match exact vertical scroll delta strictly inside the active scrolling viewport
+        let Some(best_dy) = find_exact_scroll_delta(&self.last_frame, &next.data, w, vp, self.last_dy) else {
+            return ScrollStepOutcome::EndOfPage;
+        };
+        if best_dy == 0 {
             return ScrollStepOutcome::EndOfPage;
         }
 
-        // 4. Append ONLY the newly revealed `best_dy` crisp physical rows above the sticky footer
-        let body_end = h.saturating_sub(self.footer_rows as usize);
-        let src_start_row = body_end.saturating_sub(best_dy);
-        let allowed = (self.max_height.saturating_sub(self.footer_rows))
-            .saturating_sub(self.stitched_height) as usize;
+        // Update active horizontal bounds if a wider content element enters on a later frame
+        let (eff_sx1, eff_sx2) = refine_horizontal_bounds(&self.last_frame, &next.data, w, vp);
+
+        let allowed = (self.max_height as usize)
+            .saturating_sub(self.footer_rows)
+            .saturating_sub(self.stitched_height as usize);
         let take_rows = best_dy.min(allowed);
         if take_rows == 0 {
             return ScrollStepOutcome::LimitReached;
         }
 
         let row_bytes = w * 4;
-        let byte_start = src_start_row * row_bytes;
-        let byte_end = (src_start_row + take_rows) * row_bytes;
-        self.stitched_data
-            .extend_from_slice(&next.data[byte_start..byte_end]);
-        self.stitched_height += take_rows as u32;
+        let src_start_row = vp.sy2.saturating_sub(best_dy);
 
-        // Keep latest footer strip from the newest frame
-        self.footer_strip.clear();
-        self.footer_strip
-            .extend_from_slice(&next.data[body_end * row_bytes..]);
+        // Append ONLY the newly revealed rows:
+        // - Inside active scroll span [eff_sx1..eff_sx2]: exact 1:1 pixels from `next`
+        // - Outside (fixed left/right sidebars & scrollbar track): seamless per-column median background fill
+        let content_x1 = eff_sx1.min(w);
+        let content_x2 = eff_sx2.min(w).max(content_x1);
+
+        // Trim narrow scrollbar thumb column (rightmost 14px of scrolling pane) if a static sidebar/border sits right next to it
+        let copy_x2 = if content_x2.saturating_sub(content_x1) > 120 {
+            content_x2.saturating_sub(12)
+        } else {
+            content_x2
+        };
+
+        let mut row_buf = vec![0u8; row_bytes];
+        for r in 0..take_rows {
+            let src_y = src_start_row + r;
+            let src_off = src_y * row_bytes;
+            // Start with seamless static sidebar/background extension across full row
+            row_buf.copy_from_slice(&self.sidebar_fill_row);
+            // Copy crisp 1:1 scrolled content pixels into the active viewport span
+            let c_start = content_x1 * 4;
+            let c_end = copy_x2 * 4;
+            if c_end > c_start {
+                row_buf[c_start..c_end].copy_from_slice(&next.data[src_off + c_start..src_off + c_end]);
+            }
+            self.stitched_data.extend_from_slice(&row_buf);
+        }
+
+        self.stitched_height += take_rows as u32;
+        self.last_dy = Some(best_dy);
+
+        // Keep bottom fixed bar from the latest frame
+        if self.footer_rows > 0 {
+            self.footer_strip.clear();
+            self.footer_strip
+                .extend_from_slice(&next.data[vp.sy2 * row_bytes..]);
+        }
 
         self.last_frame.copy_from_slice(&next.data);
         self.frame_count += 1;
 
         ScrollStepOutcome::Appended {
             delta_y: take_rows as u32,
-            total_height: self.stitched_height + self.footer_rows,
+            total_height: self.current_total_height(),
         }
     }
 
+    fn init_from_viewport(&mut self, vp: ScrollViewport) {
+        let w = self.width as usize;
+        let h = self.frame_height as usize;
+        let row_bytes = w * 4;
+
+        // Keep frame_0 top chrome + first viewport (including left/right sidebars ONCE) intact up to `vp.sy2`
+        self.stitched_data.clear();
+        self.stitched_data
+            .extend_from_slice(&self.first_frame[..vp.sy2 * row_bytes]);
+        self.stitched_height = vp.sy2 as u32;
+
+        self.footer_rows = h.saturating_sub(vp.sy2);
+        self.footer_strip.clear();
+        if self.footer_rows > 0 {
+            self.footer_strip
+                .extend_from_slice(&self.first_frame[vp.sy2 * row_bytes..]);
+        }
+
+        // Precompute per-column median BGRA row across `vp.sy1..vp.sy2` so fixed sidebars extend cleanly
+        // with their exact background color and 1px divider border without ever repeating menu items or icons.
+        self.sidebar_fill_row = compute_column_median_row(&self.first_frame, w, vp.sy1, vp.sy2);
+        self.viewport = Some(vp);
+    }
+
     pub fn current_total_height(&self) -> u32 {
-        self.stitched_height + self.footer_rows
+        if self.viewport.is_none() {
+            self.frame_height
+        } else {
+            self.stitched_height + self.footer_rows as u32
+        }
     }
 
     pub fn finalize(mut self) -> BgraBuffer {
+        if self.viewport.is_none() {
+            return BgraBuffer {
+                width: self.width,
+                height: self.frame_height,
+                data: self.first_frame,
+            };
+        }
         self.stitched_data.extend_from_slice(&self.footer_strip);
-        let total_h = self.stitched_height + self.footer_rows;
+        let total_h = self.stitched_height + self.footer_rows as u32;
         BgraBuffer {
             width: self.width,
             height: total_h,
@@ -916,43 +926,345 @@ impl ScrollingStitcher {
     }
 }
 
-fn measure_region_sad(
+fn detect_scroll_viewport(f0: &[u8], f1: &[u8], w: usize, h: usize) -> Option<ScrollViewport> {
+    let y_step = (h / 180).max(1);
+    let x_step = (w / 320).max(1);
+
+    let mut col_changed = vec![0u32; w];
+    let mut y_samples = 0u32;
+    let mut y = 0usize;
+    while y < h {
+        let row_off = y * w;
+        for x in 0..w {
+            let i = (row_off + x) * 4;
+            let diff = (f0[i] as i32 - f1[i] as i32).abs()
+                + (f0[i + 1] as i32 - f1[i + 1] as i32).abs()
+                + (f0[i + 2] as i32 - f1[i + 2] as i32).abs();
+            if diff > 24 {
+                col_changed[x] += 1;
+            }
+        }
+        y_samples += 1;
+        y += y_step;
+    }
+
+    let min_col_hits = ((y_samples as f32) * 0.03).ceil().max(3.0) as u32;
+    let mut sx1 = 0usize;
+    while sx1 + 48 < w && col_changed[sx1] < min_col_hits {
+        sx1 += 1;
+    }
+    let mut sx2 = w;
+    while sx2 > sx1 + 48 && col_changed[sx2 - 1] < min_col_hits {
+        sx2 -= 1;
+    }
+    if sx2.saturating_sub(sx1) < 64 {
+        return None;
+    }
+
+    // Measure row activity strictly inside `[sx1 .. sx2 - 16]` so a moving scrollbar doesn't skew top/bottom bounds
+    let inner_x2 = (sx2.saturating_sub(16)).max(sx1 + 24).min(w);
+    let mut row_changed = vec![0u32; h];
+    let mut x_samples = 0u32;
+    let mut x = sx1;
+    while x < inner_x2 {
+        x_samples += 1;
+        x += x_step;
+    }
+    let min_row_hits = ((x_samples as f32) * 0.02).ceil().max(2.0) as u32;
+
+    for r in 0..h {
+        let row_off = r * w;
+        let mut hits = 0u32;
+        let mut cx = sx1;
+        while cx < inner_x2 {
+            let i = (row_off + cx) * 4;
+            let diff = (f0[i] as i32 - f1[i] as i32).abs()
+                + (f0[i + 1] as i32 - f1[i + 1] as i32).abs()
+                + (f0[i + 2] as i32 - f1[i + 2] as i32).abs();
+            if diff > 24 {
+                hits += 1;
+            }
+            cx += x_step;
+        }
+        row_changed[r] = hits;
+    }
+
+    let mut sy1 = 0usize;
+    while sy1 + 60 < h && row_changed[sy1] < min_row_hits {
+        sy1 += 1;
+    }
+    let mut sy2 = h;
+    while sy2 > sy1 + 60 && row_changed[sy2 - 1] < min_row_hits {
+        sy2 -= 1;
+    }
+    if sy2.saturating_sub(sy1) < 80 {
+        return None;
+    }
+
+    // Expand `sx1`/`sx2` slightly outward if adjacent pixels share uniform page background?
+    // Keep detected bounds exact so static left/right sidebars stay untouched.
+    Some(ScrollViewport { sx1, sy1, sx2, sy2 })
+}
+
+fn refine_horizontal_bounds(prev: &[u8], next: &[u8], w: usize, vp: ScrollViewport) -> (usize, usize) {
+    let mut sx1 = vp.sx1;
+    let mut sx2 = vp.sx2;
+    let y_step = ((vp.sy2 - vp.sy1) / 90).max(1);
+    let mut samples = 0u32;
+    let mut y = vp.sy1;
+    while y < vp.sy2 {
+        samples += 1;
+        y += y_step;
+    }
+    let thresh = ((samples as f32) * 0.03).ceil().max(3.0) as u32;
+
+    // If a wider content block scrolls into view just left of vp.sx1 (but still right of any fixed sidebar), include it
+    let scan_left_limit = vp.sx1.saturating_sub(48);
+    for x in (scan_left_limit..vp.sx1).rev() {
+        let mut hits = 0u32;
+        let mut ry = vp.sy1;
+        while ry < vp.sy2 {
+            let i = (ry * w + x) * 4;
+            let diff = (prev[i] as i32 - next[i] as i32).abs()
+                + (prev[i + 1] as i32 - next[i + 1] as i32).abs()
+                + (prev[i + 2] as i32 - next[i + 2] as i32).abs();
+            if diff > 24 {
+                hits += 1;
+            }
+            ry += y_step;
+        }
+        if hits >= thresh {
+            sx1 = x;
+        }
+    }
+
+    let scan_right_limit = (vp.sx2 + 32).min(w);
+    for x in vp.sx2..scan_right_limit {
+        let mut hits = 0u32;
+        let mut ry = vp.sy1;
+        while ry < vp.sy2 {
+            let i = (ry * w + x) * 4;
+            let diff = (prev[i] as i32 - next[i] as i32).abs()
+                + (prev[i + 1] as i32 - next[i + 1] as i32).abs()
+                + (prev[i + 2] as i32 - next[i + 2] as i32).abs();
+            if diff > 24 {
+                hits += 1;
+            }
+            ry += y_step;
+        }
+        if hits >= thresh {
+            sx2 = x + 1;
+        }
+    }
+
+    (sx1, sx2)
+}
+
+fn compute_column_median_row(frame: &[u8], w: usize, sy1: usize, sy2: usize) -> Vec<u8> {
+    let mut row = vec![0u8; w * 4];
+    let vh = sy2.saturating_sub(sy1).max(1);
+    let step = (vh / 33).max(1);
+    let mut b_vals = Vec::with_capacity(40);
+    let mut g_vals = Vec::with_capacity(40);
+    let mut r_vals = Vec::with_capacity(40);
+
+    for x in 0..w {
+        b_vals.clear();
+        g_vals.clear();
+        r_vals.clear();
+        let mut y = sy1;
+        while y < sy2 {
+            let i = (y * w + x) * 4;
+            b_vals.push(frame[i]);
+            g_vals.push(frame[i + 1]);
+            r_vals.push(frame[i + 2]);
+            y += step;
+        }
+        if !b_vals.is_empty() {
+            b_vals.sort_unstable();
+            g_vals.sort_unstable();
+            r_vals.sort_unstable();
+            let mid = b_vals.len() / 2;
+            let o = x * 4;
+            row[o] = b_vals[mid];
+            row[o + 1] = g_vals[mid];
+            row[o + 2] = r_vals[mid];
+            row[o + 3] = 255;
+        }
+    }
+    row
+}
+
+/// Edge-weighted full-overlap matcher strictly inside the detected scrolling viewport.
+/// Competes every `dy > 0` directly against `dy == 0` so unmoved frames or periodic table rows
+/// never cause false jumps or duplicated sections.
+fn find_exact_scroll_delta(
     prev: &[u8],
     next: &[u8],
-    width: usize,
-    prev_y0: usize,
-    next_y0: usize,
-    rows: usize,
-    x_start: usize,
-    x_end: usize,
+    w: usize,
+    vp: ScrollViewport,
+    prev_dy: Option<usize>,
+) -> Option<usize> {
+    let mx1 = (vp.sx1 + 10).min(w.saturating_sub(2));
+    let mx2 = vp.sx2.saturating_sub(22).max(mx1 + 24).min(w.saturating_sub(2));
+    let my1 = vp.sy1 + 6;
+    let my2 = vp.sy2.saturating_sub(6);
+    if mx2 <= mx1 + 16 || my2 <= my1 + 64 {
+        return None;
+    }
+    let vh = my2 - my1;
+
+    // 1. Evaluate dy == 0 directly with the exact same metric
+    let (score_0, match_0) = eval_overlap_score(prev, next, w, mx1, mx2, my1, vh, 0, 5, (vh / 64).max(1));
+    if score_0 < 2.8 || match_0 >= 0.965 {
+        return Some(0);
+    }
+
+    let min_overlap = ((vh as f32) * 0.28).round().max(72.0) as usize;
+    let max_dy = vh.saturating_sub(min_overlap);
+    if max_dy < 4 {
+        return None;
+    }
+
+    // 2. Coarse sweep at step 4 across full valid [4..=max_dy]
+    let mut coarse: Vec<(f32, f32, usize)> = Vec::with_capacity(max_dy / 4 + 2);
+    let mut dy = 4usize;
+    while dy <= max_dy {
+        let ov_h = vh - dy;
+        let y_step = (ov_h / 44).max(2);
+        let (sc, mp) = eval_overlap_score(prev, next, w, mx1, mx2, my1, vh, dy, 8, y_step);
+        coarse.push((sc, mp, dy));
+        dy += 4;
+    }
+    coarse.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    // 3. Fine 1-pixel refinement around top 6 coarse candidates
+    let mut refined: Vec<(f32, f32, usize)> = Vec::new();
+    let mut seen = Vec::with_capacity(60);
+    for &(_, _, c_dy) in coarse.iter().take(6) {
+        let lo = c_dy.saturating_sub(4).max(4);
+        let hi = (c_dy + 4).min(max_dy);
+        for test_dy in lo..=hi {
+            if seen.contains(&test_dy) {
+                continue;
+            }
+            seen.push(test_dy);
+            let ov_h = vh - test_dy;
+            let y_step = (ov_h / 92).max(1);
+            let (sc, mp) = eval_overlap_score(prev, next, w, mx1, mx2, my1, vh, test_dy, 3, y_step);
+            refined.push((sc, mp, test_dy));
+        }
+    }
+    if refined.is_empty() {
+        return None;
+    }
+    refined.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    // Pick best candidate; if near-tied (within 12% score, e.g. repeating table rows), prefer dy closest to expected step
+    let best_sc = refined[0].0;
+    let target_dy = prev_dy.unwrap_or((vh * 35) / 100);
+    let mut chosen = refined[0];
+    let tie_limit = (best_sc * 1.12).max(best_sc + 0.6);
+    for &cand in &refined {
+        if cand.0 <= tie_limit && cand.1 >= 0.80 {
+            let d_chosen = (chosen.2 as isize - target_dy as isize).abs();
+            let d_cand = (cand.2 as isize - target_dy as isize).abs();
+            if d_cand < d_chosen {
+                chosen = cand;
+            }
+        }
+    }
+
+    // Strict acceptance guards against false matches & unmoved frames
+    if chosen.0 <= 11.5
+        && chosen.1 >= 0.78
+        && chosen.0 < score_0 * 0.60
+        && chosen.1 > match_0 + 0.03
+    {
+        Some(chosen.2)
+    } else {
+        None
+    }
+}
+
+/// Evaluates `(weighted_sad, exact_match_ratio)` between `prev[my1 + dy .. my1 + vh]` and `next[my1 .. my1 + vh - dy]`.
+/// Weights edge/text pixels 70% so flat white backgrounds never create false matches.
+fn eval_overlap_score(
+    prev: &[u8],
+    next: &[u8],
+    w: usize,
+    mx1: usize,
+    mx2: usize,
+    my1: usize,
+    vh: usize,
+    dy: usize,
     x_step: usize,
     y_step: usize,
-) -> f32 {
-    let mut sum: u64 = 0;
-    let mut samples: u64 = 0;
-    let ys = y_step.max(1);
+) -> (f32, f32) {
+    let ov_h = vh.saturating_sub(dy);
+    if ov_h == 0 {
+        return (f32::MAX, 0.0);
+    }
+
     let xs = x_step.max(1);
+    let ys = y_step.max(1);
+
+    let mut all_sum: u64 = 0;
+    let mut all_cnt: u64 = 0;
+    let mut exact_cnt: u64 = 0;
+
+    let mut edge_sum: u64 = 0;
+    let mut edge_cnt: u64 = 0;
+
     let mut r = 0usize;
-    while r < rows {
-        let py = (prev_y0 + r) * width;
-        let ny = (next_y0 + r) * width;
-        let mut x = x_start;
-        while x < x_end {
-            let pi = (py + x) * 4;
-            let ni = (ny + x) * 4;
-            sum += (prev[pi] as i32 - next[ni] as i32).unsigned_abs() as u64;
-            sum += (prev[pi + 1] as i32 - next[ni + 1] as i32).unsigned_abs() as u64;
-            sum += (prev[pi + 2] as i32 - next[ni + 2] as i32).unsigned_abs() as u64;
-            samples += 3;
+    while r < ov_h {
+        let p_row = (my1 + dy + r) * w;
+        let n_row = (my1 + r) * w;
+        let mut x = mx1.max(1);
+        let x_lim = mx2.min(w.saturating_sub(2));
+        while x < x_lim {
+            let pi = (p_row + x) * 4;
+            let ni = (n_row + x) * 4;
+
+            let db = (prev[pi] as i32 - next[ni] as i32).unsigned_abs() as u64;
+            let dg = (prev[pi + 1] as i32 - next[ni + 1] as i32).unsigned_abs() as u64;
+            let dr = (prev[pi + 2] as i32 - next[ni + 2] as i32).unsigned_abs() as u64;
+            let px_diff = db + dg + dr;
+
+            all_sum += px_diff;
+            all_cnt += 1;
+            if px_diff <= 24 {
+                exact_cnt += 1;
+            }
+
+            // Horizontal gradient check (text strokes, borders, icons, numbers have high gradient!)
+            let p_grad = (prev[pi + 4] as i32 - prev[pi - 4] as i32).abs()
+                + (prev[pi + 5] as i32 - prev[pi - 3] as i32).abs()
+                + (prev[pi + 6] as i32 - prev[pi - 2] as i32).abs();
+            let n_grad = (next[ni + 4] as i32 - next[ni - 4] as i32).abs()
+                + (next[ni + 5] as i32 - next[ni - 3] as i32).abs()
+                + (next[ni + 6] as i32 - next[ni - 2] as i32).abs();
+            if p_grad > 28 || n_grad > 28 {
+                edge_sum += px_diff;
+                edge_cnt += 1;
+            }
+
             x += xs;
         }
         r += ys;
     }
-    if samples == 0 {
-        f32::MAX
-    } else {
-        (sum as f32) / (samples as f32)
+
+    if all_cnt == 0 {
+        return (f32::MAX, 0.0);
     }
+    let mean_sad = (all_sum as f32) / ((all_cnt * 3) as f32);
+    let match_pct = (exact_cnt as f32) / (all_cnt as f32);
+    let edge_sad = if edge_cnt >= 16 {
+        (edge_sum as f32) / ((edge_cnt * 3) as f32)
+    } else {
+        mean_sad
+    };
+    (mean_sad * 0.30 + edge_sad * 0.70, match_pct)
 }
 
 /// Stacks multiple 1:1 full-resolution captures into a single clean vertical composite image
@@ -1016,38 +1328,92 @@ mod tests {
     }
 
     #[test]
-    fn stitches_scrolling_frames_with_exact_pixel_offset() {
-        // Synthesize a 120x300 tall page with unique horizontal color gradients
-        let w = 120u32;
-        let full_h = 300u32;
-        let mut page = BgraBuffer::new(w, full_h, Color::rgb(20, 20, 30));
-        for y in 0..full_h {
-            let r = ((y * 7) % 255) as u8;
-            let g = ((y * 13 + 40) % 255) as u8;
-            let b = ((y * 19 + 90) % 255) as u8;
-            for x in 0..w {
-                page.blend_pixel(x as i32, y as i32, Color::rgb(r.wrapping_add((x % 37) as u8), g, b));
+    fn stitches_scrolling_frames_with_fixed_sidebar_and_sticky_header() {
+        // Synthesize a 320x240 web-app window with:
+        // - Fixed top header (0..28)
+        // - Fixed dark-green left sidebar (0..64) with menu bars
+        // - Fixed right bar (308..320)
+        // - White scrollable dashboard content (64..308, 28..224) of total height 420
+        let w = 320u32;
+        let h = 240u32;
+        let left_w = 64u32;
+        let right_x = 308u32;
+        let top_h = 28u32;
+        let bot_y = 224u32;
+        let vp_w = right_x - left_w;
+        let vp_h = bot_y - top_h;
+        let content_h = 420u32;
+
+        let mut content = BgraBuffer::new(vp_w, content_h, Color::rgb(248, 250, 252));
+        for y in 0..content_h {
+            // Distinct high-contrast bars/text patterns on a white dashboard
+            if y % 18 < 6 {
+                let bar_w = 40 + ((y * 17) % (vp_w - 60));
+                let col = Color::rgb(((y * 7) % 140) as u8, ((y * 11 + 30) % 160) as u8, ((y * 13 + 60) % 180) as u8);
+                for x in 12..(12 + bar_w).min(vp_w - 8) {
+                    content.blend_pixel(x as i32, y as i32, col);
+                }
             }
         }
-        let vp_h = 160u32;
-        let f0 = page.crop(Rect { x1: 0, y1: 0, x2: w as i32, y2: vp_h as i32 }).unwrap();
-        let f1 = page.crop(Rect { x1: 0, y1: 60, x2: w as i32, y2: (60 + vp_h) as i32 }).unwrap();
-        let f2 = page.crop(Rect { x1: 0, y1: 120, x2: w as i32, y2: (120 + vp_h) as i32 }).unwrap();
+
+        let make_frame = |scroll_y: u32| -> BgraBuffer {
+            let mut fr = BgraBuffer::new(w, h, Color::rgb(248, 250, 252));
+            // Top header
+            fr.fill_rect(Rect { x1: 0, y1: 0, x2: w as i32, y2: top_h as i32 }, Color::rgb(30, 34, 42));
+            // Left fixed green sidebar with static menu items
+            fr.fill_rect(Rect { x1: 0, y1: top_h as i32, x2: left_w as i32, y2: bot_y as i32 }, Color::rgb(30, 54, 46));
+            for m in 0..5 {
+                let my = (top_h + 12 + m * 34) as i32;
+                fr.fill_rect(Rect { x1: 8, y1: my, x2: 52, y2: my + 10 }, Color::rgb(220, 190, 130));
+            }
+            // Right fixed sidebar
+            fr.fill_rect(Rect { x1: right_x as i32, y1: top_h as i32, x2: w as i32, y2: bot_y as i32 }, Color::rgb(24, 28, 36));
+            // Bottom bar
+            fr.fill_rect(Rect { x1: 0, y1: bot_y as i32, x2: w as i32, y2: h as i32 }, Color::rgb(22, 25, 32));
+
+            // Paste scrolled viewport slice
+            for ry in 0..vp_h {
+                let sy = (scroll_y + ry).min(content_h - 1);
+                for rx in 0..vp_w {
+                    let si = ((sy * vp_w + rx) * 4) as usize;
+                    let di = (((top_h + ry) * w + (left_w + rx)) * 4) as usize;
+                    fr.data[di..di + 4].copy_from_slice(&content.data[si..si + 4]);
+                }
+            }
+            fr
+        };
+
+        let f0 = make_frame(0);
+        let f1 = make_frame(64);
+        let f2 = make_frame(132);
+        let f3 = make_frame(196);
 
         let mut stitcher = ScrollingStitcher::new(f0, 2000);
         match stitcher.push_frame(&f1) {
-            ScrollStepOutcome::Appended { delta_y, .. } => assert_eq!(delta_y, 60),
-            other => panic!("Expected Appended(60), got {:?}", other),
+            ScrollStepOutcome::Appended { delta_y, .. } => assert_eq!(delta_y, 64),
+            other => panic!("Expected Appended(64), got {:?}", other),
         }
         match stitcher.push_frame(&f2) {
-            ScrollStepOutcome::Appended { delta_y, .. } => assert_eq!(delta_y, 60),
-            other => panic!("Expected Appended(60), got {:?}", other),
+            ScrollStepOutcome::Appended { delta_y, .. } => assert_eq!(delta_y, 68),
+            other => panic!("Expected Appended(68), got {:?}", other),
         }
-        // Pushing identical frame triggers EndOfPage
-        assert_eq!(stitcher.push_frame(&f2), ScrollStepOutcome::EndOfPage);
+        match stitcher.push_frame(&f3) {
+            ScrollStepOutcome::Appended { delta_y, .. } => assert_eq!(delta_y, 64),
+            other => panic!("Expected Appended(64), got {:?}", other),
+        }
+        // Identical frame at bottom MUST return EndOfPage (zero duplicate append!)
+        assert_eq!(stitcher.push_frame(&f3), ScrollStepOutcome::EndOfPage);
+
         let final_img = stitcher.finalize();
         assert_eq!(final_img.width, w);
-        assert_eq!(final_img.height, vp_h + 120);
+        assert_eq!(final_img.height, h + 196);
+
+        // Verify left fixed sidebar was NOT duplicated below the first frame (should be solid green bg rgb(30,54,46))
+        let check_y = (h + 40) as usize;
+        let check_i = (check_y * (w as usize) + 24) * 4;
+        assert_eq!(final_img.data[check_i], 46);     // B
+        assert_eq!(final_img.data[check_i + 1], 54); // G
+        assert_eq!(final_img.data[check_i + 2], 30); // R
     }
 
     #[test]

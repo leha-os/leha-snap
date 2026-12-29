@@ -469,7 +469,7 @@ mod tests {
         assert_eq!(hk.format_display(), "Ctrl+Alt+F8");
 
         let mut cfg = AppConfig {
-            version: "1.3.0".to_string(),
+            version: "1.3.1".to_string(),
             language: "EN".to_string(),
             default_color_index: 99,
             default_stroke_index: 2,

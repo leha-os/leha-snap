@@ -4,6 +4,13 @@ All notable changes to **LEHA Snap** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.3.1] - 2026-12-29
+
+### Fixed
+- **Seamless Full-Page Scrolling Stitcher (`src/canvas.rs`):** Rebuilt `ScrollingStitcher` with automatic active-viewport detection `(sx1, sy1, sx2, sy2)` so fixed left/right sidebars, browser chrome, and sticky headers are excluded from matching and extended cleanly via per-column median background fill instead of duplicating vertically.
+- **Zero Duplicated Sections & Accurate End-of-Page Detection (`src/canvas.rs`):** Replaced naive fixed-strip SAD matching with edge-weighted full-overlap matching (70% edge/text gradient SAD + 30% pixel SAD + exact-match ratio) competing directly against `dy == 0`, eliminating duplicate table/section appends on white web dashboards.
+- **Pointer-Targeted Settled Scrolling (`src/platform/win32_app.rs`):** Targets the user's active mouse pointer (with automatic center fallback if parked over a static sidebar), increases browser smooth-scroll settle delay to `380ms`, and expands max capture frames to `36`.
+
 ## [1.3.0] - 2026-12-28
 
 ### Added

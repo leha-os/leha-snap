@@ -1,4 +1,4 @@
-//! Native Windows desktop runtime for LEHA Snap v1.3.0:
+//! Native Windows desktop runtime for LEHA Snap v1.3.1:
 //! - Instant Zero-Copy Quick Clipboard Capture (Region, Window, Fullscreen)
 //! - 9 Ordered Customizable Global Hotkeys (Alt+F8/F7/F6/F9/F10/O, Ctrl+Alt+F8/F7/F6)
 //! - ClearTypeGridFit & AntiAliasGridFit Crisp Typography
@@ -389,6 +389,9 @@ struct ScrollSession {
     cap_y: i32,
     cap_w: u32,
     cap_h: u32,
+    wheel_x: i32,
+    wheel_y: i32,
+    retried_center: bool,
     phase: ScrollPhase,
     same_count: u32,
     done_start_ms: Option<u64>,
@@ -691,7 +694,7 @@ unsafe fn add_tray_icon(hinstance: HINSTANCE, hwnd: HWND) {
         hIcon: load_app_icon(hinstance),
         szTip: [0u16; 128],
     };
-    let tip = to_wide("LEHA Snap v1.3.0 - Capture, OCR & Annotation Studio");
+    let tip = to_wide("LEHA Snap v1.3.1 - Capture, OCR & Annotation Studio");
     let len = tip.len().min(127);
     nid.szTip[..len].copy_from_slice(&tip[..len]);
     Shell_NotifyIconW(NIM_ADD, &mut nid);
@@ -1650,6 +1653,21 @@ fn start_scrolling_capture_rect(cap_x: i32, cap_y: i32, cap_w: u32, cap_h: u32) 
             return;
         };
 
+        // Scroll at user's current pointer if safely inside the monitor, otherwise center of monitor
+        let mut cur = POINT::default();
+        unsafe { GetCursorPos(&mut cur); }
+        let margin = 80i32;
+        let wheel_x = if cur.x >= cap_x + margin && cur.x <= cap_x + (cap_w as i32) - margin {
+            cur.x
+        } else {
+            cap_x + (cap_w as i32) / 2
+        };
+        let wheel_y = if cur.y >= cap_y + margin && cur.y <= cap_y + (cap_h as i32) - margin {
+            cur.y
+        } else {
+            cap_y + (cap_h as i32) / 2
+        };
+
         let mut sess = ScrollSession {
             hud_hwnd: hwnd,
             hud_x,
@@ -1659,6 +1677,9 @@ fn start_scrolling_capture_rect(cap_x: i32, cap_y: i32, cap_w: u32, cap_h: u32) 
             cap_y,
             cap_w,
             cap_h,
+            wheel_x,
+            wheel_y,
+            retried_center: false,
             phase: ScrollPhase::WaitingFirstCapture,
             same_count: 0,
             done_start_ms: None,
@@ -3674,11 +3695,10 @@ unsafe extern "system" fn scroll_hud_wnd_proc(hwnd: HWND, msg: UINT, wparam: WPA
                             }
                         }
                         ScrollPhase::NeedScroll => {
-                            let cx = sess.cap_x + (sess.cap_w as i32) / 2;
-                            let cy = sess.cap_y + (sess.cap_h as i32) / 2;
-                            send_mouse_wheel_at(cx, cy, -360);
+                            // 3 wheel notches (-360) for large overlap + 380ms settle so browser smooth-scroll finishes 100%
+                            send_mouse_wheel_at(sess.wheel_x, sess.wheel_y, -360);
                             sess.phase = ScrollPhase::WaitingSettle;
-                            SetTimer(hwnd, SCROLL_STEP_TIMER_ID, 270, null());
+                            SetTimer(hwnd, SCROLL_STEP_TIMER_ID, 380, null());
                             0
                         }
                         ScrollPhase::WaitingSettle => {
@@ -3686,31 +3706,42 @@ unsafe extern "system" fn scroll_hud_wnd_proc(hwnd: HWND, msg: UINT, wparam: WPA
                             let cap = DibSurface::capture_screen_rect(sess.cap_x, sess.cap_y, sess.cap_w, sess.cap_h);
                             ShowWindow(sess.hud_hwnd, SW_SHOWNOACTIVATE);
                             let Ok(frame) = cap else { return 1; };
-                            let outcome = if let Some(st) = sess.stitcher.as_mut() {
-                                if st.frame_count >= 25 {
-                                    ScrollStepOutcome::LimitReached
+                            let (outcome, frame_cnt) = if let Some(st) = sess.stitcher.as_mut() {
+                                if st.frame_count >= 36 {
+                                    (ScrollStepOutcome::LimitReached, st.frame_count)
                                 } else {
-                                    st.push_frame(&frame)
+                                    (st.push_frame(&frame), st.frame_count)
                                 }
                             } else {
-                                ScrollStepOutcome::EndOfPage
+                                (ScrollStepOutcome::EndOfPage, 1)
                             };
                             match outcome {
                                 ScrollStepOutcome::Appended { .. } => {
                                     sess.same_count = 0;
                                     sess.phase = ScrollPhase::NeedScroll;
                                     render_scroll_hud(sess, &state.gp, state.ui_scale, lang, 255);
-                                    SetTimer(hwnd, SCROLL_STEP_TIMER_ID, 85, null());
+                                    SetTimer(hwnd, SCROLL_STEP_TIMER_ID, 60, null());
                                     0
                                 }
                                 ScrollStepOutcome::EndOfPage => {
-                                    sess.same_count += 1;
-                                    if sess.same_count >= 2 {
-                                        1
-                                    } else {
+                                    // If first scroll produced no movement (e.g. cursor was on a fixed sidebar),
+                                    // automatically retry once at the monitor's center!
+                                    if frame_cnt == 1 && !sess.retried_center {
+                                        sess.retried_center = true;
+                                        sess.wheel_x = sess.cap_x + (sess.cap_w as i32) / 2;
+                                        sess.wheel_y = sess.cap_y + (sess.cap_h as i32) / 2;
                                         sess.phase = ScrollPhase::NeedScroll;
-                                        SetTimer(hwnd, SCROLL_STEP_TIMER_ID, 170, null());
+                                        SetTimer(hwnd, SCROLL_STEP_TIMER_ID, 120, null());
                                         0
+                                    } else {
+                                        sess.same_count += 1;
+                                        if sess.same_count >= 2 {
+                                            1
+                                        } else {
+                                            sess.phase = ScrollPhase::NeedScroll;
+                                            SetTimer(hwnd, SCROLL_STEP_TIMER_ID, 160, null());
+                                            0
+                                        }
                                     }
                                 }
                                 ScrollStepOutcome::LimitReached => 1,
