@@ -22,6 +22,7 @@ DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 LicenseFile=..\LICENSE
 OutputDir=..\dist
+OutputBaseFilename=LEHA-Snap-Setup-{#MyAppVersion}
 
 SetupIconFile=..\assets\branding\leha-snap.ico
 WizardImageFile=..\assets\branding\installer-banner-100.bmp,..\assets\branding\installer-banner-150.bmp,..\assets\branding\installer-banner-200.bmp,..\assets\branding\installer-banner-250.bmp
