@@ -93,7 +93,7 @@ jobs:
             - **Source Archive:** `LEHA-Snap-${{ steps.meta.outputs.version }}-source.zip`
             - **Checksums:** `SHA256SUMS.txt`
 
-            > Verify SHA-256 hashes against SHA256SUMS.txt before running..
+            > Verify SHA-256 hashes against SHA256SUMS.txt before running.
 
             Copyright © 2026 Le Ha • Apache License 2.0
           files: |
