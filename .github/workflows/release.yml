@@ -78,6 +78,8 @@ jobs:
         with:
           name: "LEHA Snap v${{ steps.meta.outputs.version }}"
           draft: false
+          make_latest: true
+          fail_on_unmatched_files: true
           prerelease: false
           generate_release_notes: true
           body: |
