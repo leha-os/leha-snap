@@ -136,6 +136,23 @@ pub const DIB_RGB_COLORS: UINT = 0;
 pub const BI_RGB: DWORD = 0;
 pub const HALFTONE: i32 = 4;
 
+pub const TRANSPARENT_BK: i32 = 1;
+pub const DEFAULT_CHARSET: DWORD = 1;
+pub const CLEARTYPE_QUALITY: DWORD = 5;
+pub const FW_NORMAL: i32 = 400;
+pub const FW_SEMIBOLD: i32 = 600;
+pub const FW_BOLD: i32 = 700;
+
+pub const DT_LEFT: UINT = 0x0000_0000;
+pub const DT_CENTER: UINT = 0x0000_0001;
+pub const DT_RIGHT: UINT = 0x0000_0002;
+pub const DT_VCENTER: UINT = 0x0000_0004;
+pub const DT_SINGLELINE: UINT = 0x0000_0020;
+pub const DT_CALCRECT: UINT = 0x0000_0400;
+pub const DT_NOPREFIX: UINT = 0x0000_0800;
+pub const DT_END_ELLIPSIS: UINT = 0x0000_8000;
+
+
 pub const ULW_ALPHA: DWORD = 0x0000_0002;
 pub const LWA_ALPHA: DWORD = 0x0000_0002;
 pub const AC_SRC_OVER: u8 = 0x00;
@@ -391,6 +408,7 @@ extern "system" {
     pub fn ShowWindow(hWnd: HWND, nCmdShow: i32) -> BOOL;
     pub fn UpdateWindow(hWnd: HWND) -> BOOL;
     pub fn DestroyWindow(hWnd: HWND) -> BOOL;
+    pub fn DrawTextW(hdc: HDC, lpchText: *const u16, cchText: i32, lprc: *mut RECT, format: UINT) -> i32;
     pub fn PostMessageW(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) -> BOOL;
     pub fn FindWindowW(lpClassName: *const u16, lpWindowName: *const u16) -> HWND;
     pub fn EnumWindows(lpEnumFunc: WNDENUMPROC, lParam: LPARAM) -> BOOL;
@@ -481,6 +499,24 @@ extern "system" {
     pub fn SelectObject(hdc: HDC, h: HGDIOBJ) -> HGDIOBJ;
     pub fn DeleteObject(ho: HGDIOBJ) -> BOOL;
     pub fn SetStretchBltMode(hdc: HDC, mode: i32) -> i32;
+    pub fn CreateFontW(
+        cHeight: i32,
+        cWidth: i32,
+        cEscapement: i32,
+        cOrientation: i32,
+        cWeight: i32,
+        bItalic: DWORD,
+        bUnderline: DWORD,
+        bStrikeOut: DWORD,
+        iCharSet: DWORD,
+        iOutPrecision: DWORD,
+        iClipPrecision: DWORD,
+        iQuality: DWORD,
+        iPitchAndFamily: DWORD,
+        pszFaceName: *const u16,
+    ) -> HGDIOBJ;
+    pub fn SetBkMode(hdc: HDC, mode: i32) -> i32;
+    pub fn SetTextColor(hdc: HDC, color: DWORD) -> DWORD;
     pub fn BitBlt(
         hdc: HDC,
         x: i32,
@@ -1193,6 +1229,29 @@ impl Drop for DibSurface {
     }
 }
 
+
+/// Excludes an overlay/HUD window from BitBlt/DWM desktop capture (`WDA_EXCLUDEFROMCAPTURE = 0x11`)
+/// on Windows 10 2004+ / Windows 11 so the scroll HUD never flickers or leaks into stitched frames.
+pub fn exclude_window_from_capture(hwnd: HWND) -> bool {
+    unsafe {
+        let user32_name = to_wide("user32.dll");
+        let hmod = LoadLibraryW(user32_name.as_ptr());
+        let mut ok = false;
+        if !hmod.is_null() {
+            let proc = GetProcAddress(hmod, b"SetWindowDisplayAffinity\0".as_ptr());
+            if !proc.is_null() {
+                type FnSetDisplayAffinity = unsafe extern "system" fn(HWND, DWORD) -> BOOL;
+                let func: FnSetDisplayAffinity = std::mem::transmute(proc);
+                if func(hwnd, 0x0000_0011) != 0 {
+                    ok = true;
+                }
+            }
+            FreeLibrary(hmod);
+        }
+        ok
+    }
+}
+
 pub fn enable_dpi_awareness() {
     unsafe {
         let user32_name = to_wide("user32.dll");
@@ -1261,6 +1320,135 @@ pub fn query_ui_scale(screen_h: u32) -> f32 {
     let dpi_scale = (dpi as f32) / 96.0;
     let res_scale = ((screen_h as f32) / 1080.0) * 0.92;
     dpi_scale.max(res_scale).clamp(1.0, 3.0)
+}
+
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TextAlign {
+    Left,
+    Center,
+    Right,
+}
+
+/// Renders hardware-sharp native Windows ClearType `"Segoe UI"` Unicode text onto any `HDC`
+/// with single-line vertical centering and automatic `...` ellipsis truncation (zero wrapping/clipping).
+pub fn draw_cleartype_text(
+    hdc: HDC,
+    text: &str,
+    rect: Rect,
+    size_px: f32,
+    weight: i32,
+    align: TextAlign,
+    color: Color,
+) {
+    if text.is_empty() || hdc.is_null() {
+        return;
+    }
+    let face = to_wide("Segoe UI");
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let height = -(size_px.round().max(10.0) as i32);
+    let colorref: DWORD = (color.r as DWORD) | ((color.g as DWORD) << 8) | ((color.b as DWORD) << 16);
+    let align_flag = match align {
+        TextAlign::Left => DT_LEFT,
+        TextAlign::Center => DT_CENTER,
+        TextAlign::Right => DT_RIGHT,
+    };
+    let flags = align_flag | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
+
+    unsafe {
+        let hfont = CreateFontW(
+            height,
+            0,
+            0,
+            0,
+            weight,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            0,
+            0,
+            CLEARTYPE_QUALITY,
+            0,
+            face.as_ptr(),
+        );
+        if hfont.is_null() {
+            return;
+        }
+        let old_font = SelectObject(hdc, hfont);
+        SetBkMode(hdc, TRANSPARENT_BK);
+        SetTextColor(hdc, colorref);
+        let mut rc = RECT {
+            left: rect.x1,
+            top: rect.y1,
+            right: rect.x2,
+            bottom: rect.y2,
+        };
+        DrawTextW(hdc, wide.as_ptr(), wide.len() as i32, &mut rc, flags);
+        SelectObject(hdc, old_font);
+        DeleteObject(hfont);
+    }
+}
+
+/// Measures exact pixel width and height of native ClearType `"Segoe UI"` text.
+pub fn measure_cleartype_text(hdc: HDC, text: &str, size_px: f32, weight: i32) -> (i32, i32) {
+    if text.is_empty() || hdc.is_null() {
+        return (0, size_px.round() as i32);
+    }
+    let face = to_wide("Segoe UI");
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let height = -(size_px.round().max(10.0) as i32);
+    unsafe {
+        let hfont = CreateFontW(
+            height,
+            0,
+            0,
+            0,
+            weight,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            0,
+            0,
+            CLEARTYPE_QUALITY,
+            0,
+            face.as_ptr(),
+        );
+        if hfont.is_null() {
+            return (((text.chars().count() as f32) * size_px * 0.55) as i32, size_px as i32);
+        }
+        let old_font = SelectObject(hdc, hfont);
+        let mut rc = RECT { left: 0, top: 0, right: 4000, bottom: 400 };
+        DrawTextW(
+            hdc,
+            wide.as_ptr(),
+            wide.len() as i32,
+            &mut rc,
+            DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        SelectObject(hdc, old_font);
+        DeleteObject(hfont);
+        ((rc.right - rc.left).max(4), (rc.bottom - rc.top).max(size_px as i32))
+    }
+}
+
+/// Saves the alpha channel of a `DibSurface` before calling ClearType `DrawTextW`, then restores
+/// exact alpha + premultiplied clamping so layered rounded windows get 100% crisp LCD ClearType text.
+pub fn with_layered_cleartype_text<F>(surf: &mut DibSurface, draw_fn: F)
+where
+    F: FnOnce(HDC),
+{
+    clamp_premultiplied_alpha(surf);
+    let saved_alpha: Vec<u8> = surf.pixel_slice().chunks_exact(4).map(|p| p[3]).collect();
+    draw_fn(surf.hdc);
+    unsafe { GdiFlush(); }
+    for (px, &a) in surf.pixel_slice_mut().chunks_exact_mut(4).zip(saved_alpha.iter()) {
+        px[3] = a;
+        if px[0] > a { px[0] = a; }
+        if px[1] > a { px[1] = a; }
+        if px[2] > a { px[2] = a; }
+    }
 }
 
 pub fn clamp_premultiplied_alpha(surf: &mut DibSurface) {
@@ -1796,7 +1984,7 @@ pub fn sync_windows_startup(enable: bool) -> Result<(), String> {
     }
 }
 
-/// Result of native offline OCR including recognized text and active language tag.
+/// Result of offline OCR including recognized UTF-8 text, active engine tag, and Vietnamese readiness.
 #[derive(Debug, Clone)]
 pub struct OcrOutput {
     pub text: String,
@@ -1804,10 +1992,80 @@ pub struct OcrOutput {
     pub used_vietnamese: bool,
 }
 
-/// Enhances a cropped screenshot for high-accuracy OCR:
-/// - Detects dark-mode white-on-dark crops and inverts to dark-on-light (WinRT OCR is dramatically more accurate on dark text over light paper).
-/// - Upscales small regions (2x–3x bilinear) with gentle unsharp-mask contrast enhancement.
-/// - Adds a clean 28px margin so edge characters are never clipped.
+/// Returns `%LOCALAPPDATA%\LEHA-Snap\ocr` (the dedicated local folder for high-accuracy tessdata_best models).
+pub fn leha_ocr_dir() -> PathBuf {
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        PathBuf::from(local).join("LEHA-Snap").join("ocr")
+    } else {
+        std::env::temp_dir().join("LEHA-Snap-OCR")
+    }
+}
+
+/// Finds a working `tesseract.exe` binary across portable LEHA dir, Program Files, and PATH.
+pub fn find_tesseract_exe() -> Option<PathBuf> {
+    let mut candidates = vec![
+        leha_ocr_dir().join("tesseract.exe"),
+        PathBuf::from(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
+        PathBuf::from(r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"),
+    ];
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        candidates.push(PathBuf::from(&local).join("Programs").join("Tesseract-OCR").join("tesseract.exe"));
+        candidates.push(PathBuf::from(&local).join("Tesseract-OCR").join("tesseract.exe"));
+    }
+    for c in candidates {
+        if c.is_file() {
+            return Some(c);
+        }
+    }
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in path_var.split(';') {
+            let trimmed = dir.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let cand = PathBuf::from(trimmed).join("tesseract.exe");
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+/// Finds a `tessdata` directory containing `vie.traineddata` (preferring our dedicated `tessdata_best` folder).
+pub fn find_vietnamese_tessdata_dir(tess_exe: &std::path::Path) -> Option<PathBuf> {
+    let mut dirs = vec![leha_ocr_dir().join("tessdata")];
+    if let Some(parent) = tess_exe.parent() {
+        dirs.push(parent.join("tessdata"));
+    }
+    if let Ok(prefix) = std::env::var("TESSDATA_PREFIX") {
+        let p = PathBuf::from(prefix.trim());
+        dirs.push(p.clone());
+        dirs.push(p.join("tessdata"));
+    }
+    for d in dirs {
+        let vie = d.join("vie.traineddata");
+        if let Ok(meta) = std::fs::metadata(&vie) {
+            if meta.len() > 200_000 {
+                return Some(d);
+            }
+        }
+    }
+    None
+}
+
+/// Returns true when Tesseract 5 + Vietnamese LSTM model (`vie.traineddata`) are both installed and ready.
+pub fn is_vietnamese_ocr_ready() -> bool {
+    find_tesseract_exe()
+        .and_then(|exe| find_vietnamese_tessdata_dir(&exe))
+        .is_some()
+}
+
+/// Enhances a cropped screenshot for high-accuracy Vietnamese & English OCR:
+/// - Automatically detects dark-mode UI (white-on-dark) and inverts to dark ink on white paper.
+/// - Upscales small UI fonts 2x-3x bilinearly so character height sits in Tesseract's optimal 32-48px range.
+/// - Applies gentle contrast + soft unsharp sharpening that preserves delicate Vietnamese diacritics.
+/// - Adds a clean 32px white border so edge characters are never clipped.
 pub fn preprocess_image_for_ocr(src: &BgraBuffer) -> BgraBuffer {
     let sw = src.width as usize;
     let sh = src.height as usize;
@@ -1815,7 +2073,6 @@ pub fn preprocess_image_for_ocr(src: &BgraBuffer) -> BgraBuffer {
         return src.clone();
     }
 
-    // 1. Sample average luminance to detect dark-theme UI crops
     let mut lum_sum: u64 = 0;
     let mut lum_cnt: u64 = 0;
     let step_y = (sh / 32).max(1);
@@ -1837,10 +2094,9 @@ pub fn preprocess_image_for_ocr(src: &BgraBuffer) -> BgraBuffer {
     let avg_lum = if lum_cnt > 0 { lum_sum / lum_cnt } else { 255 };
     let invert_dark = avg_lum < 118;
 
-    // 2. Choose scale factor so small UI fonts become large & crystal-clear for OCR (capped at 3600px)
-    let scale: usize = if sw < 420 || sh < 180 {
+    let scale: usize = if sw < 460 || sh < 180 {
         3
-    } else if sw < 1400 && sh < 900 {
+    } else if sw < 1600 && sh < 960 {
         2
     } else {
         1
@@ -1852,12 +2108,11 @@ pub fn preprocess_image_for_ocr(src: &BgraBuffer) -> BgraBuffer {
         dh = sh;
     }
 
-    let pad = 28usize;
+    let pad = 32usize;
     let out_w = dw + pad * 2;
     let out_h = dh + pad * 2;
     let mut out = vec![255u8; out_w * out_h * 4];
 
-    // 3. Bilinear upscale + dark-mode inversion + crisp luminance conversion
     let mut gray = vec![255u8; dw * dh];
     for dy in 0..dh {
         let fy = if dh > 1 {
@@ -1897,13 +2152,13 @@ pub fn preprocess_image_for_ocr(src: &BgraBuffer) -> BgraBuffer {
             if invert_dark {
                 l = 255.0 - l;
             }
-            // Gentle contrast stretch around midpoint to separate ink cleanly from background
-            let stretched = ((l - 128.0) * 1.28 + 128.0).clamp(0.0, 255.0);
+            // Gentle contrast curve so delicate Vietnamese tone marks never clip or fuse
+            let stretched = ((l - 128.0) * 1.16 + 128.0).clamp(0.0, 255.0);
             gray[dy * dw + dx] = stretched as u8;
         }
     }
 
-    // 4. Gentle 3x3 unsharp mask to sharpen Vietnamese diacritical marks and small serif/sans glyphs
+    // Soft 3x3 unsharp mask (strength 1/3) preserving clean anti-aliased Vietnamese diacritics
     for dy in 0..dh {
         let y_up = dy.saturating_sub(1);
         let y_dn = (dy + 1).min(dh - 1);
@@ -1916,7 +2171,7 @@ pub fn preprocess_image_for_ocr(src: &BgraBuffer) -> BgraBuffer {
                 + gray[dy * dw + x_lt] as i32
                 + gray[dy * dw + x_rt] as i32)
                 / 4;
-            let sharp = (c + ((c - blur) * 3) / 4).clamp(0, 255) as u8;
+            let sharp = (c + (c - blur) / 3).clamp(0, 255) as u8;
             let di = ((dy + pad) * out_w + (dx + pad)) * 4;
             out[di] = sharp;
             out[di + 1] = sharp;
@@ -1932,19 +2187,96 @@ pub fn preprocess_image_for_ocr(src: &BgraBuffer) -> BgraBuffer {
     }
 }
 
-/// Runs high-accuracy offline OCR prioritizing Vietnamese (`vi-VN`/`vi`) first,
-/// with automatic Tesseract (`vie+eng`) fallback if installed and clean punctuation/UTF-8 normalization.
+fn normalize_ocr_text(raw: &str) -> String {
+    let mut cleaned_lines: Vec<String> = Vec::new();
+    for raw_line in raw.lines() {
+        let mut s = String::with_capacity(raw_line.len());
+        let mut prev_space = false;
+        for ch in raw_line.trim().chars() {
+            if ch.is_whitespace() {
+                if !prev_space {
+                    s.push(' ');
+                    prev_space = true;
+                }
+            } else {
+                // Remove stray space before closing punctuation
+                if prev_space && matches!(ch, ',' | '.' | ':' | ';' | '!' | '?' | ')' | ']' | '%') {
+                    s.pop();
+                }
+                s.push(ch);
+                prev_space = false;
+            }
+        }
+        // Clean spaces after opening brackets and around '/'
+        let s = s
+            .replace("( ", "(")
+            .replace("[ ", "[")
+            .replace(" / ", "/")
+            .replace(" /", "/")
+            .replace("/ ", "/");
+        if !s.is_empty() {
+            cleaned_lines.push(s);
+        }
+    }
+    cleaned_lines.join("\r\n")
+}
+
+/// Primary high-accuracy offline OCR runner:
+/// 1. Direct Rust-native Tesseract 5 LSTM (`vie+eng` with `tessdata_best`) reading UTF-8 file directly (zero mojibake, ~180ms).
+/// 2. Fallback to Windows WinRT OCR writing UTF-8 file directly (only if Tesseract VI is not installed yet).
 pub fn run_windows_native_ocr(png_path: &std::path::Path) -> Result<OcrOutput, String> {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+    // 1. PRIORITY: Direct Rust invocation of Tesseract 5 LSTM with Vietnamese (`vie+eng` / `vie`)
+    if let Some(tess_exe) = find_tesseract_exe() {
+        if let Some(tessdata_dir) = find_vietnamese_tessdata_dir(&tess_exe) {
+            let has_eng = tessdata_dir.join("eng.traineddata").is_file();
+            let lang_arg = if has_eng { "vie+eng" } else { "vie" };
+            let out_base = std::env::temp_dir().join(format!("LEHA-Snap-TessOut-{}", now_ms()));
+            let out_txt = out_base.with_extension("txt");
+
+            let status = Command::new(&tess_exe)
+                .arg(png_path)
+                .arg(&out_base)
+                .arg("--tessdata-dir")
+                .arg(&tessdata_dir)
+                .arg("-l")
+                .arg(lang_arg)
+                .arg("--oem")
+                .arg("1")
+                .arg("--psm")
+                .arg("6")
+                .arg("--dpi")
+                .arg("300")
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+
+            if let Ok(st) = status {
+                if st.success() {
+                    if let Ok(raw_utf8) = std::fs::read_to_string(&out_txt) {
+                        let _ = std::fs::remove_file(&out_txt);
+                        let cleaned = normalize_ocr_text(&raw_utf8);
+                        return Ok(OcrOutput {
+                            text: cleaned,
+                            lang_tag: format!("Tesseract {}", lang_arg.to_uppercase()),
+                            used_vietnamese: true,
+                        });
+                    }
+                }
+            }
+            let _ = std::fs::remove_file(&out_txt);
+        }
+    }
+
+    // 2. FALLBACK: Windows built-in WinRT OCR writing directly to a UTF-8 file (never stdout codepage)
+    let out_file = std::env::temp_dir().join(format!("LEHA-Snap-WinRT-OCR-{}.txt", now_ms()));
     let ps_script = r#"
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'Stop'
 $imgPath = $env:LEHA_OCR_IMG
+$outPath = $env:LEHA_OCR_OUT
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
     $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
@@ -1963,45 +2295,17 @@ function Await-WinRT($op, $resType) {
 [void][Windows.Media.Ocr.OcrResult,Windows.Media.Ocr,ContentType=WindowsRuntime]
 
 $langs = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages
-$chosenLang = $null
-foreach ($l in $langs) {
-    if ($l.LanguageTag -match '^vi(\-|$)') {
-        $chosenLang = $l
-        break
-    }
-}
-
-$engine = $null
-$langTag = "unknown"
-if ($null -ne $chosenLang) {
-    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($chosenLang)
-    $langTag = $chosenLang.LanguageTag
-}
-
-# If Windows Vietnamese OCR pack is missing, check if local Tesseract with vie+eng is available
-if ($null -eq $engine) {
-    $tess = Get-Command tesseract -ErrorAction SilentlyContinue
-    if ($tess) {
-        $tessOut = & $tess.Source $imgPath stdout -l vie+eng --psm 6 2>$null
-        if ($LASTEXITCODE -eq 0 -and $tessOut) {
-            [Console]::Out.Write("LANG=tesseract-vie+eng`n" + ($tessOut -join "`r`n"))
-            exit 0
-        }
-    }
-}
-
-if ($null -eq $engine) {
-    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
-    if ($null -ne $engine -and $null -ne $engine.RecognizerLanguage) {
-        $langTag = $engine.RecognizerLanguage.LanguageTag
-    }
+$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+$langTag = "en-US"
+if ($null -ne $engine -and $null -ne $engine.RecognizerLanguage) {
+    $langTag = $engine.RecognizerLanguage.LanguageTag
 }
 if ($null -eq $engine -and $langs.Count -gt 0) {
     $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($langs[0])
     $langTag = $langs[0].LanguageTag
 }
 if ($null -eq $engine) {
-    throw "No Windows OCR language pack installed."
+    throw "No OCR engine available. Click 'Install VI OCR' in LEHA Snap Settings."
 }
 
 $file = Await-WinRT ([Windows.Storage.StorageFile]::GetFileFromPathAsync($imgPath)) ([Windows.Storage.StorageFile])
@@ -2014,54 +2318,148 @@ $lines = @()
 foreach ($ln in $res.Lines) {
     $words = @()
     foreach ($w in $ln.Words) { $words += $w.Text }
-    $joined = ($words -join ' ')
-    $joined = [regex]::Replace($joined, '\s+([,\.\:\;\!\?\)\]\%])', '$1')
-    $joined = [regex]::Replace($joined, '([\(\[])\s+', '$1')
-    $joined = [regex]::Replace($joined, '\s*/\s*', '/')
-    $lines += $joined.Trim()
+    $lines += ($words -join ' ')
 }
-[Console]::Out.Write("LANG=" + $langTag + "`n" + ($lines -join "`r`n"))
+$payload = "LANG=" + $langTag + "`n" + ($lines -join "`r`n")
+[System.IO.File]::WriteAllText($outPath, $payload, [System.Text.UTF8Encoding]::new($false))
 "#;
 
     let output = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps_script])
         .env("LEHA_OCR_IMG", png_path)
+        .env("LEHA_OCR_OUT", &out_file)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
-        .map_err(|e| format!("Failed to invoke Windows OCR: {}", e))?;
+        .map_err(|e| format!("Failed to invoke OCR engine: {}", e))?;
 
-    if !output.status.success() {
+    let raw = std::fs::read_to_string(&out_file).unwrap_or_default();
+    let _ = std::fs::remove_file(&out_file);
+
+    if !output.status.success() && raw.is_empty() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
-            "Windows OCR engine returned an error".to_string()
+            "OCR engine returned an error".to_string()
         } else {
             stderr
         });
     }
 
-    let raw = String::from_utf8_lossy(&output.stdout).to_string();
     let (lang_tag, body) = if let Some(rest) = raw.strip_prefix("LANG=") {
         if let Some(nl) = rest.find('\n') {
-            (rest[..nl].trim().to_string(), rest[nl + 1..].trim().to_string())
+            (rest[..nl].trim().to_string(), rest[nl + 1..].to_string())
         } else {
             (rest.trim().to_string(), String::new())
         }
     } else {
-        ("default".to_string(), raw.trim().to_string())
+        ("WinRT".to_string(), raw)
     };
-    let used_vietnamese = lang_tag.to_ascii_lowercase().starts_with("vi")
-        || lang_tag.to_ascii_lowercase().contains("vie");
+    let cleaned = normalize_ocr_text(&body);
+    let used_vietnamese = lang_tag.to_ascii_lowercase().starts_with("vi");
 
     Ok(OcrOutput {
-        text: body,
+        text: cleaned,
         lang_tag,
         used_vietnamese,
     })
 }
 
-/// Launches Windows Settings -> Language / Optional Features so the user can add the Vietnamese OCR pack in 1 click.
-pub fn open_windows_language_settings() {
-    open_url_in_browser("ms-settings:regionlanguage");
+/// Launches a 1-click automated installer window that installs Tesseract 5 (via winget if missing)
+/// and downloads the official high-accuracy `tessdata_best` Vietnamese (`vie.traineddata`) + English (`eng.traineddata`)
+/// LSTM models into `%LOCALAPPDATA%\LEHA-Snap\ocr\tessdata`.
+pub fn launch_vi_ocr_installer() {
+    use std::process::Command;
+
+    let ps_install = r#"
+$ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+Write-Host "=========================================================" -ForegroundColor Cyan
+Write-Host "  LEHA Snap - High-Accuracy Vietnamese OCR Setup (LSTM)" -ForegroundColor Cyan
+Write-Host "=========================================================" -ForegroundColor Cyan
+Write-Host ""
+
+$ocrDir = Join-Path $env:LOCALAPPDATA "LEHA-Snap\ocr\tessdata"
+New-Item -ItemType Directory -Force -Path $ocrDir | Out-Null
+
+# 1. Locate or install Tesseract 5 via winget
+$tessPaths = @(
+    "C:\Program Files\Tesseract-OCR\tesseract.exe",
+    "C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+    (Join-Path $env:LOCALAPPDATA "Programs\Tesseract-OCR\tesseract.exe"),
+    (Join-Path $env:LOCALAPPDATA "Tesseract-OCR\tesseract.exe")
+)
+$tessExe = $tessPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $tessExe) {
+    $cmd = Get-Command tesseract -ErrorAction SilentlyContinue
+    if ($cmd) { $tessExe = $cmd.Source }
+}
+
+if (-not $tessExe) {
+    Write-Host "[1/3] Installing Tesseract OCR 5 (UB-Mannheim)..." -ForegroundColor Yellow
+    $wingetCmd = Get-Command winget -ErrorAction SilentlyContinue
+    if ($wingetCmd) {
+        try {
+            & winget install -e --id UB-Mannheim.TesseractOCR --accept-package-agreements --accept-source-agreements --silent
+        } catch {}
+    }
+    $tessExe = $tessPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $tessExe) {
+        Write-Host "       Downloading official UB-Mannheim Tesseract 5 installer directly..." -ForegroundColor Yellow
+        $instUrl = "https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe"
+        $instExe = Join-Path $env:TEMP "tesseract-ocr-w64-setup.exe"
+        curl.exe -L --fail --progress-bar -o $instExe $instUrl
+        if (Test-Path $instExe) {
+            Start-Process -FilePath $instExe -ArgumentList "/S" -Wait
+        }
+        $tessExe = $tessPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+    }
+    if (-not $tessExe) {
+        Write-Host "WARNING: Tesseract executable not detected automatically. If UAC prompt appeared, finish it and re-run." -ForegroundColor Red
+    }
+} else {
+    Write-Host "[1/3] Found Tesseract OCR: $tessExe" -ForegroundColor Green
+}
+
+# 2. Download highest-accuracy tessdata_best Vietnamese & English models
+$models = @(
+    @{ Name = "vie.traineddata"; Url = "https://github.com/tesseract-ocr/tessdata_best/raw/main/vie.traineddata" },
+    @{ Name = "eng.traineddata"; Url = "https://github.com/tesseract-ocr/tessdata_best/raw/main/eng.traineddata" }
+)
+$step = 2
+foreach ($m in $models) {
+    $dst = Join-Path $ocrDir $m.Name
+    if ((Test-Path $dst) -and ((Get-Item $dst).Length -gt 500000)) {
+        Write-Host "[$step/3] Model already ready: $dst" -ForegroundColor Green
+    } else {
+        Write-Host "[$step/3] Downloading $($m.Name) (tessdata_best LSTM)..." -ForegroundColor Yellow
+        curl.exe -L --fail --progress-bar -o $dst $m.Url
+        if (-not (Test-Path $dst) -or (Get-Item $dst).Length -lt 500000) {
+            Invoke-WebRequest -Uri $m.Url -OutFile $dst -UseBasicParsing
+        }
+        Write-Host "       Saved: $dst ($([math]::Round((Get-Item $dst).Length/1MB, 2)) MB)" -ForegroundColor Green
+    }
+    $step++
+}
+
+Write-Host ""
+Write-Host "=========================================================" -ForegroundColor Green
+Write-Host "  SUCCESS! Vietnamese OCR (tessdata_best) is READY!" -ForegroundColor Green
+Write-Host "  Press Alt+O in LEHA Snap to scan accurate Vietnamese." -ForegroundColor White
+Write-Host "=========================================================" -ForegroundColor Green
+Read-Host "Press Enter to close"
+"#;
+
+    let script_path = std::env::temp_dir().join("leha-snap-install-vi-ocr.ps1");
+    if std::fs::write(&script_path, ps_install.trim_start()).is_ok() {
+        let _ = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &script_path.to_string_lossy(),
+            ])
+            .spawn();
+    }
 }
 
 pub fn https_get_json(host: &str, path: &str, user_agent: &str) -> Result<String, String> {

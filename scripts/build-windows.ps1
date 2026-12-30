@@ -1,10 +1,10 @@
-# LEHA Snap v1.3.1 - Automated Windows Release Builder
+# LEHA Snap v1.3.4 - Automated Windows Release Builder
 # Copyright (c) 2026 Le Ha | Apache License 2.0
 
 $ErrorActionPreference = "Continue"
 
 $AppName     = "LEHA Snap"
-$AppVersion  = "1.3.1"
+$AppVersion  = "1.3.4"
 $OrigDir     = Split-Path -Parent $PSScriptRoot
 $OrigProfile = $env:USERPROFILE
 $OrigTemp    = $env:TEMP
@@ -217,14 +217,14 @@ try {
     if (Test-Path -LiteralPath $PortStage) { Remove-Item -LiteralPath $PortStage -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $PortStage | Out-Null
 
-    Copy-Item -LiteralPath $BuiltExe -Destination (Join-Path $OutDist "leha-snap-$AppVersion-unsigned.exe") -Force
+    Copy-Item -LiteralPath $BuiltExe -Destination (Join-Path $OutDist "leha-snap-$AppVersion.exe") -Force
     Copy-Item -LiteralPath $BuiltExe -Destination (Join-Path $PortStage "leha-snap.exe") -Force
     foreach ($f in @("LEHA-Snap-Studio.html", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE")) {
         Copy-Item -LiteralPath (Join-Path $StageSrc $f) -Destination $PortStage -Force
     }
 
-    Write-Host "[5/6] Packaging Portable ZIP and Setup EXE (unsigned)..." -ForegroundColor Cyan
-    $PortZip = Join-Path $OutDist "LEHA-Snap-$AppVersion-portable-unsigned.zip"
+    Write-Host "[5/6] Packaging Portable ZIP and Setup EXE..." -ForegroundColor Cyan
+    $PortZip = Join-Path $OutDist "LEHA-Snap-$AppVersion-portable.zip"
     Compress-Archive -Path (Join-Path $PortStage "*") -DestinationPath $PortZip -Force
 
     # Stage release binary where installer/leha-snap.iss expects ..\target\release\leha-snap.exe

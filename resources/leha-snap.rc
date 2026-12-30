@@ -4,8 +4,8 @@
 1 24 "resources/leha-snap.manifest"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION     1,3,1,0
-PRODUCTVERSION  1,3,1,0
+FILEVERSION     1,3,4,0
+PRODUCTVERSION  1,3,4,0
 FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
 FILEFLAGS       0x0L
 FILEOS          VOS_NT_WINDOWS32
@@ -18,12 +18,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "LEHA\0"
             VALUE "FileDescription",  "LEHA Snap - Ultra-Lightweight Screenshot, OCR & Annotation Studio\0"
-            VALUE "FileVersion",      "1.3.1.0\0"
+            VALUE "FileVersion",      "1.3.4.0\0"
             VALUE "InternalName",     "leha-snap\0"
             VALUE "LegalCopyright",   "Copyright (c) 2026 Le Ha\0"
             VALUE "OriginalFilename", "leha-snap.exe\0"
             VALUE "ProductName",      "LEHA Snap\0"
-            VALUE "ProductVersion",   "1.3.1\0"
+            VALUE "ProductVersion",   "1.3.4\0"
         END
     END
     BLOCK "VarFileInfo"

@@ -4,6 +4,31 @@ All notable changes to **LEHA Snap** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.3.4] - 2026-12-30
+
+### Fixed
+- **Razor-Sharp Native ClearType Typography (`src/platform/win32_ffi.rs`, `src/platform/gdiplus.rs`, `src/platform/win32_app.rs`):** Replaced legacy GDI+ `DrawString` and the unsupported `Segoe UI Variable Text` optical master with native Win32 `CreateFontW("Segoe UI", CLEARTYPE_QUALITY)` + `DrawTextW` (`DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX`) paired with alpha-preserving `with_layered_cleartype_text` on opaque obsidian cards (`alpha = 255`), eliminating soft/thin glyphs and background text bleed-through in Settings, Tray Menu, HUD Toasts, Batch Pill, Scroll HUD, and Overlay.
+- **Zero-Clipping HUD Toast Layout:** Expanded HUD toast geometry (`416x64` at 1x DPI) with single-line vertical centering and automatic ellipsis truncation so long OCR/status messages never wrap onto a clipped second line.
+- **1-Click Vietnamese OCR Onboarding & Direct Installer Fallback:** Automatically prompts once on first `Alt+O` if Tesseract 5 + `tessdata_best/vie.traineddata` is not yet installed (preventing silent `[en-US]` garbled Vietnamese output), and adds a direct official UB-Mannheim GitHub installer fallback to `INSTALL-VI-OCR.bat` / `launch_vi_ocr_installer` if `winget` is unavailable.
+
+## [1.3.3] - 2026-12-30
+
+### Fixed
+- **Pixel-Perfect Continuous Full-Page Stitching (`src/canvas.rs`):** Upgraded `ScrollingStitcher` with:
+  - **Interior Safe Cut Line (`cut_y = sy2 - safe_bot`):** Every scroll step appends strictly from `[cut_y - dy .. cut_y]` inside the pristine middle of the viewport so floating bottom buttons, shadows, and tooltips never repeat down the stitched page (they appear once at the true bottom on `finalize()`).
+  - **Dominant Contiguous Viewport Detection (`detect_dominant_scroll_viewport`):** Finds the largest active horizontal/vertical band (`>= 22%` of peak activity) so stray sidebar hover highlights or clock updates never cause fixed left/right sidebars to be duplicated.
+  - **Exhaustive 1-Pixel 1D Row-Fingerprint Sweep + Seam Continuity Verification:** Evaluates every single integer scroll delta `dy` (step `1px`, zero coarse skipping) via 16-bin luminance+edge row fingerprints, then verifies the top 12 candidates with dense 2D RGB/edge matching and 4-row seam continuity at `cut_y`.
+- **DWM-Excluded Scroll HUD & Adaptive Smooth-Scroll Settle (`src/platform/win32_ffi.rs`, `src/platform/win32_app.rs`):** Applies `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` to the scroll HUD so it never ghosts into captured frames, settles cursor position before Frame 0, and uses an adaptive wheel step (`-120` to `-360`, starting at `-240`) with `420ms` inertia settle for `>55%` frame overlap across all DPI settings.
+
+## [1.3.2] - 2026-12-30
+
+### Fixed
+- **High-Accuracy Vietnamese OCR (`src/platform/win32_ffi.rs`):** Windows built-in `Windows.Media.Ocr` does not ship a Vietnamese (`vi-VN`) recognizer pack, causing Vietnamese diacritics to be mangled by the English recognizer. Upgraded `run_windows_native_ocr` to invoke **Tesseract 5 LSTM (`vie+eng`, `--oem 1 --psm 6 --dpi 300`)** directly from Rust using the high-accuracy `tessdata_best` Vietnamese model and reading UTF-8 output files directly (eliminating PowerShell console codepage mojibake).
+- **Diacritic-Safe Image Preprocessing (`preprocess_image_for_ocr`):** Tuned contrast (`1.16`) and gentle 3x3 unsharp sharpening (`1/3`) with `32px` padding so Vietnamese stacked tone marks remain crisp and distinct.
+
+### Added
+- **1-Click Vietnamese OCR Auto-Setup (`INSTALL-VI-OCR.bat`, `scripts/install-vi-ocr.ps1`, and Settings `Install VI OCR...` button):** Automatically installs Tesseract 5 via `winget` (if missing), downloads official `tessdata_best/vie.traineddata` and `eng.traineddata` into `%LOCALAPPDATA%\LEHA-Snap\ocr\tessdata`, and shows live `VI OCR: Ready` status in Settings.
+
 ## [1.3.1] - 2026-12-29
 
 ### Fixed

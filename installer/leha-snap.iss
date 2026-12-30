@@ -2,7 +2,7 @@
 ; Copyright (c) 2026 Le Ha - Licensed under Apache License 2.0
 
 #define MyAppName "LEHA Snap"
-#define MyAppVersion "1.3.1"
+#define MyAppVersion "1.3.4"
 #define MyAppPublisher "Le Ha"
 #define MyAppURL "https://github.com/leha-os/leha-snap"
 #define MyAppExeName "leha-snap.exe"
@@ -23,7 +23,6 @@ AllowNoIcons=yes
 LicenseFile=..\LICENSE
 OutputDir=..\dist
 OutputBaseFilename=LEHA-Snap-Setup-{#MyAppVersion}
-
 SetupIconFile=..\assets\branding\leha-snap.ico
 WizardImageFile=..\assets\branding\installer-banner-100.bmp,..\assets\branding\installer-banner-150.bmp,..\assets\branding\installer-banner-200.bmp,..\assets\branding\installer-banner-250.bmp
 WizardSmallImageFile=..\assets\branding\installer-small-100.bmp,..\assets\branding\installer-small-150.bmp,..\assets\branding\installer-small-200.bmp,..\assets\branding\installer-small-250.bmp
@@ -37,7 +36,7 @@ PrivilegesRequired=lowest
 UninstallDisplayIcon={app}\{#MyAppExeName}
 VersionInfoVersion={#MyAppVersion}.0
 VersionInfoCompany=LEHA
-
+VersionInfoDescription=LEHA Snap Setup
 VersionInfoCopyright=Copyright (c) 2026 Le Ha
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
@@ -56,6 +55,10 @@ Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\NOTICE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
+
+Source: "..\INSTALL-VI-OCR.bat"; DestDir: "{app}"; Flags: ignoreversion
+
+Source: "..\scripts\install-vi-ocr.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\assets\branding\leha-snap.ico"; DestDir: "{app}\assets\branding"; Flags: ignoreversion
 
 [Icons]

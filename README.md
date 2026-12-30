@@ -8,7 +8,7 @@
 
 <p align="center">
   <strong>Ultra-Lightweight Native Windows Screenshot, Window Snap, VI/EN OCR &amp; Frosted-Glass Annotation Studio</strong><br/>
-  Version <strong>1.3.1</strong> &bull; Zero-Copy Instant Clipboard &bull; ClearType Sharp UI &bull; Silent Windows Service Mode &bull; EN/VI
+  Version <strong>1.3.4</strong> &bull; Zero-Copy Instant Clipboard &bull; ClearType Sharp UI &bull; Silent Windows Service Mode &bull; EN/VI
 </p>
 
 ---
@@ -30,7 +30,7 @@
 
 - **Instant Zero-Copy Clipboard Pipeline:** Quick Region (`Alt+F8`), Quick Window (`Alt+F7`), and Quick Fullscreen (`Alt+F6`) hide the overlay immediately and transfer selected pixels straight from DIBSection memory into `CF_DIB` without intermediate buffer copies or blocking animations.
 - **Per-Monitor DPI v2 1:1 Sharpness & ClearType Typography:** Embedded `PerMonitorV2` application manifest, 4-surface hardware `BitBlt` compositor, `TextRenderingHintClearTypeGridFit` on opaque overlays, and `TextRenderingHintAntiAliasGridFit` on layered glass windows.
-- **High-Accuracy Offline Vietnamese/English OCR (`Alt+O`):** Automatically upscales small text crops (`2x–3x`), inverts dark-mode UI regions, applies a 3×3 unsharp filter to preserve Vietnamese diacritics, and prioritizes the native Windows Vietnamese OCR engine (`vi-VN`/`vi`) with automatic local Tesseract (`vie+eng`) fallback and punctuation normalization.
+- **High-Accuracy Offline Vietnamese/English OCR (`Alt+O`):** Automatically upscales small text crops (`2x–3x`), inverts dark-mode UI regions, applies a 3×3 unsharp filter to preserve Vietnamese diacritics, and uses direct Rust-native **Tesseract 5 LSTM (`vie+eng`, `tessdata_best`)** with direct UTF-8 file reading (zero codepage corruption, 1-click setup via `INSTALL-VI-OCR.bat` or Settings -> `Install VI OCR...`) and automatic Windows WinRT OCR fallback.
 - **Custom Frosted-Glass Tray Menu & Windows-Style Rounded Preferences:** Replaces legacy Win32 menus with a frameless rounded obsidian glass popup menu and a rounded layered Preferences window featuring Windows top-right controls, 9 customizable global hotkeys, 5 independent live size steppers, and 1-click `EN/VI` switching.
 - **Silent Native Windows Background Service Mode:** Starts automatically with Windows (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), supports hiding the system tray icon cleanly (`Hide Tray Icon`) for a zero-clutter taskbar (re-launching `leha-snap.exe` wakes Preferences instantly), and includes a **HUD Notifications** toggle plus compact auto-dismissing scrolling status pills.
 
@@ -83,10 +83,9 @@
 
 ## Download & Install
 
-Always verify integrity using `SHA256SUMS.txt`. Open-source code signing via SignPath Foundation can be enabled once the public repository is onboarded.
 
-1. **Windows Installer (Recommended):** Download `LEHA-Snap-Setup-1.3.1.exe` from [GitHub Releases](https://github.com/leha-os/leha-snap/releases/latest) and run setup.
-2. **Windows Portable:** Download `LEHA-Snap-1.3.1-portable.zip`, extract, and launch `leha-snap.exe`.
+1. **Windows Installer (Recommended):** Download `LEHA-Snap-Setup-1.3.4.exe` from [GitHub Releases](https://github.com/leha-os/leha-snap/releases/latest) and run setup.
+2. **Windows Portable:** Download `LEHA-Snap-1.3.4-portable.zip`, extract, and launch `leha-snap.exe`.
 3. **Instant Offline Studio (Any OS):** Open `LEHA-Snap-Studio.html` directly in Edge, Chrome, or Firefox.
 
 ---
@@ -94,7 +93,7 @@ Always verify integrity using `SHA256SUMS.txt`. Open-source code signing via Sig
 ## Build from Source
 
 ### Windows (One-Click Automated Build)
-Double-click **`BUILD-WINDOWS.bat`**. The script automatically handles spaced Windows usernames, runs `cargo test`, builds `leha-snap-1.3.1.exe`, packages the Portable ZIP and multi-DPI Inno Setup installer, and generates `dist\SHA256SUMS.txt`.
+Double-click **`BUILD-WINDOWS.bat`**. The script automatically handles spaced Windows usernames, runs `cargo test`, builds `leha-snap-1.3.4.exe`, packages the Portable ZIP and multi-DPI Inno Setup installer, and generates `dist\SHA256SUMS.txt`.
 
 ### Linux/macOS
 ```bash

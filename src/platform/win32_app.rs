@@ -1,4 +1,4 @@
-//! Native Windows desktop runtime for LEHA Snap v1.3.1:
+//! Native Windows desktop runtime for LEHA Snap v1.3.4:
 //! - Instant Zero-Copy Quick Clipboard Capture (Region, Window, Fullscreen)
 //! - 9 Ordered Customizable Global Hotkeys (Alt+F8/F7/F6/F9/F10/O, Ctrl+Alt+F8/F7/F6)
 //! - ClearTypeGridFit & AntiAliasGridFit Crisp Typography
@@ -25,7 +25,7 @@ use crate::png_encoder::save_bgra_as_png;
 use crate::updater::{check_for_updates, UpdateStatus};
 use crate::version::{APP_COPYRIGHT, APP_LICENSE, APP_NAME, APP_VERSION, RELEASES_PAGE_URL};
 
-use super::gdiplus::{GdiPlus, GpRectF};
+use super::gdiplus::GdiPlus;
 use super::win32_ffi::*;
 
 const WM_TRAYICON: UINT = WM_USER + 1;
@@ -391,6 +391,8 @@ struct ScrollSession {
     cap_h: u32,
     wheel_x: i32,
     wheel_y: i32,
+    wheel_delta: i32,
+    hud_excluded: bool,
     retried_center: bool,
     phase: ScrollPhase,
     same_count: u32,
@@ -473,6 +475,7 @@ struct AppState {
     gp: GdiPlus,
     tray_hwnd: HWND,
     tray_icon_visible: bool,
+    vi_ocr_prompted: bool,
     splash: Option<SplashState>,
     hud: Option<HudToastState>,
     tray_menu: Option<TrayMenuState>,
@@ -570,6 +573,7 @@ pub fn run(immediate_capture: bool, open_settings_on_start: bool) -> Result<(), 
                 gp,
                 tray_hwnd,
                 tray_icon_visible,
+                vi_ocr_prompted: false,
                 splash,
                 hud: None,
                 tray_menu: None,
@@ -694,7 +698,7 @@ unsafe fn add_tray_icon(hinstance: HINSTANCE, hwnd: HWND) {
         hIcon: load_app_icon(hinstance),
         szTip: [0u16; 128],
     };
-    let tip = to_wide("LEHA Snap v1.3.1 - Capture, OCR & Annotation Studio");
+    let tip = to_wide("LEHA Snap v1.3.4 - Capture, OCR & Annotation Studio");
     let len = tip.len().min(127);
     nid.szTip[..len].copy_from_slice(&tip[..len]);
     Shell_NotifyIconW(NIM_ADD, &mut nid);
@@ -793,15 +797,22 @@ unsafe fn create_glass_splash(
 
     gp.with_hdc_layered(surface.hdc, |g| {
         g.draw_soft_shadow(fx, fy, fw, fh, radius, 13.0 * ui_scale, 1.15);
-        g.fill_rounded_rect(fx, fy, fw, fh, radius, Color::rgba(14, 17, 24, 242));
-        g.stroke_rounded_rect(fx + 0.5, fy + 0.5, fw - 1.0, fh - 1.0, radius, Color::rgba(224, 190, 130, 120), 1.2 * ui_scale);
+        g.fill_rounded_rect(fx, fy, fw, fh, radius, Color::rgb(14, 17, 24));
+        g.stroke_rounded_rect(fx + 0.5, fy + 0.5, fw - 1.0, fh - 1.0, radius, Color::rgba(224, 190, 130, 145), 1.2 * ui_scale);
         g.draw_luxury_emblem(fx + fw * 0.5, fy + 58.0 * ui_scale, 30.0 * ui_scale, 255);
-        g.draw_text("LEHA SNAP", GpRectF { x: fx, y: fy + 96.0 * ui_scale, w: fw, h: 34.0 * ui_scale }, 23.0 * ui_scale, true, true, Color::rgb(248, 250, 252));
-        g.draw_text(&format!("v{} • Ready ({})", APP_VERSION, hk), GpRectF { x: fx, y: fy + 132.0 * ui_scale, w: fw, h: 24.0 * ui_scale }, 13.0 * ui_scale, false, true, Color::rgb(224, 190, 130));
-        g.draw_text("Copyright © 2026 Le Ha • Apache License 2.0", GpRectF { x: fx, y: fy + 168.0 * ui_scale, w: fw, h: 20.0 * ui_scale }, 11.0 * ui_scale, false, true, Color::rgba(148, 163, 184, 215));
     });
 
-    clamp_premultiplied_alpha(&mut surface);
+    let x1 = pad;
+    let x2 = pad + card_w;
+    let y_title = pad + (96.0 * ui_scale).round() as i32;
+    let y_sub = pad + (134.0 * ui_scale).round() as i32;
+    let y_copy = pad + (168.0 * ui_scale).round() as i32;
+    let sub_str = format!("v{} • Ready ({})", APP_VERSION, hk);
+    with_layered_cleartype_text(&mut surface, |hdc| {
+        draw_cleartype_text(hdc, "LEHA SNAP", Rect { x1, y1: y_title, x2, y2: y_title + (34.0 * ui_scale).round() as i32 }, 25.0 * ui_scale, FW_BOLD, TextAlign::Center, Color::rgb(248, 250, 252));
+        draw_cleartype_text(hdc, &sub_str, Rect { x1, y1: y_sub, x2, y2: y_sub + (26.0 * ui_scale).round() as i32 }, 15.0 * ui_scale, FW_SEMIBOLD, TextAlign::Center, Color::rgb(224, 190, 130));
+        draw_cleartype_text(hdc, "Copyright © 2026 Le Ha • Apache License 2.0", Rect { x1, y1: y_copy, x2, y2: y_copy + (22.0 * ui_scale).round() as i32 }, 12.5 * ui_scale, FW_NORMAL, TextAlign::Center, Color::rgb(148, 163, 184));
+    });
     present_layered_surface(hwnd, sx, sy, &surface, 0);
 
     Ok(SplashState { hwnd, x: sx, y: sy, surface, start_ms: now_ms() })
@@ -826,9 +837,9 @@ fn show_hud_toast(title: &str, subtitle: &str, hold_ms: u64, force_show: bool) {
         let mut guard = cell.borrow_mut();
         let Some(state) = guard.as_mut() else { return };
         let s = state.ui_scale;
-        let pad = (14.0 * s).round() as i32;
-        let card_w = (310.0 * s).round() as i32;
-        let card_h = (54.0 * s).round() as i32;
+        let pad = (16.0 * s).round() as i32;
+        let card_w = (416.0 * s).round() as i32;
+        let card_h = (64.0 * s).round() as i32;
         let total_w = card_w + pad * 2;
         let total_h = card_h + pad * 2;
 
@@ -870,29 +881,21 @@ fn show_hud_toast(title: &str, subtitle: &str, hold_ms: u64, force_show: bool) {
         let radius = 14.0 * s;
 
         state.gp.with_hdc_layered(surface.hdc, |g| {
-            g.draw_soft_shadow(fx, fy, fw, fh, radius, 8.0 * s, 0.95);
-            g.fill_rounded_rect(fx, fy, fw, fh, radius, Color::rgba(14, 18, 26, 236));
-            g.stroke_rounded_rect(fx + 0.5, fy + 0.5, fw - 1.0, fh - 1.0, radius, Color::rgba(224, 190, 130, 135), 1.0 * s);
-            g.draw_luxury_emblem(fx + 23.0 * s, fy + fh * 0.5, 13.0 * s, 255);
-            g.draw_text(
-                title,
-                GpRectF { x: fx + 44.0 * s, y: fy + 7.0 * s, w: fw - 54.0 * s, h: 20.0 * s },
-                12.5 * s,
-                true,
-                false,
-                Color::rgb(248, 250, 252),
-            );
-            g.draw_text(
-                subtitle,
-                GpRectF { x: fx + 44.0 * s, y: fy + 27.0 * s, w: fw - 54.0 * s, h: 19.0 * s },
-                11.0 * s,
-                false,
-                false,
-                Color::rgb(224, 190, 130),
-            );
+            g.draw_soft_shadow(fx, fy, fw, fh, radius, 9.0 * s, 1.0);
+            g.fill_rounded_rect(fx, fy, fw, fh, radius, Color::rgb(15, 19, 28));
+            g.stroke_rounded_rect(fx + 0.5, fy + 0.5, fw - 1.0, fh - 1.0, radius, Color::rgba(224, 190, 130, 155), 1.1 * s);
+            g.draw_luxury_emblem(fx + 28.0 * s, fy + fh * 0.5, 15.0 * s, 255);
         });
 
-        clamp_premultiplied_alpha(&mut surface);
+        let tx1 = pad + (52.0 * s).round() as i32;
+        let tx2 = pad + card_w - (14.0 * s).round() as i32;
+        let ty1 = pad + (9.0 * s).round() as i32;
+        let ty2 = pad + (33.0 * s).round() as i32;
+        let th = (22.0 * s).round() as i32;
+        with_layered_cleartype_text(&mut surface, |hdc| {
+            draw_cleartype_text(hdc, title, Rect { x1: tx1, y1: ty1, x2: tx2, y2: ty1 + th }, 15.5 * s, FW_BOLD, TextAlign::Left, Color::rgb(248, 250, 252));
+            draw_cleartype_text(hdc, subtitle, Rect { x1: tx1, y1: ty2, x2: tx2, y2: ty2 + th }, 13.5 * s, FW_NORMAL, TextAlign::Left, Color::rgb(224, 190, 130));
+        });
         present_layered_surface(hwnd, x, y, &surface, 0);
         unsafe {
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -1047,55 +1050,51 @@ fn render_tray_menu(tm: &mut TrayMenuState, gp: &GdiPlus, s: f32, lang: UiLang) 
     let fh = (tm.total_h - tm.pad * 2) as f32;
     let radius = 16.0 * s;
 
+    let hdr_h = 40.0 * s;
     gp.with_hdc_layered(tm.surface.hdc, |g| {
         g.draw_soft_shadow(fx, fy, fw, fh, radius, 11.0 * s, 1.15);
-        g.fill_rounded_rect(fx, fy, fw, fh, radius, Color::rgba(14, 18, 27, 246));
-        g.stroke_rounded_rect(fx + 0.5, fy + 0.5, fw - 1.0, fh - 1.0, radius, Color::rgba(224, 190, 130, 125), 1.1);
-        g.draw_line(fx + radius, fy + 1.2, fx + fw - radius, fy + 1.2, Color::rgba(255, 255, 255, 60), 1.0);
-
-        // Compact Luxury Header
-        let hdr_h = 40.0 * s;
+        g.fill_rounded_rect(fx, fy, fw, fh, radius, Color::rgb(15, 19, 28));
+        g.stroke_rounded_rect(fx + 0.5, fy + 0.5, fw - 1.0, fh - 1.0, radius, Color::rgba(224, 190, 130, 145), 1.1);
+        g.draw_line(fx + radius, fy + 1.2, fx + fw - radius, fy + 1.2, Color::rgba(255, 255, 255, 65), 1.0);
         g.draw_luxury_emblem(fx + 24.0 * s, fy + hdr_h * 0.5, 11.0 * s, 255);
-        g.draw_text(
-            &format!("LEHA Snap v{}", APP_VERSION),
-            GpRectF { x: fx + 42.0 * s, y: fy, w: fw - 108.0 * s, h: hdr_h },
-            13.0 * s,
-            true,
-            false,
-            Color::rgb(248, 250, 252),
-        );
-        g.draw_text_right(
-            lang.badge_label(),
-            GpRectF { x: fx + fw - 72.0 * s, y: fy, w: 58.0 * s, h: hdr_h },
-            11.0 * s,
-            true,
-            Color::rgb(224, 190, 130),
-        );
-        g.draw_line(fx + 10.0 * s, fy + hdr_h, fx + fw - 10.0 * s, fy + hdr_h, Color::rgba(255, 255, 255, 24), 1.0);
+        g.draw_line(fx + 10.0 * s, fy + hdr_h, fx + fw - 10.0 * s, fy + hdr_h, Color::rgba(255, 255, 255, 26), 1.0);
 
-        // Menu items
         for (idx, it) in tm.items.iter().enumerate() {
             let r = it.rect;
             if it.cmd_id == 0 {
                 let mid_y = (r.y1 + r.y2) as f32 * 0.5;
-                g.draw_line(fx + 12.0 * s, mid_y, fx + fw - 12.0 * s, mid_y, Color::rgba(255, 255, 255, 22), 1.0);
+                g.draw_line(fx + 12.0 * s, mid_y, fx + fw - 12.0 * s, mid_y, Color::rgba(255, 255, 255, 24), 1.0);
                 continue;
             }
-            let hovered = tm.hovered_idx == Some(idx);
-            if hovered {
-                let h_bg = if it.danger {
-                    Color::rgba(239, 68, 68, 52)
-                } else {
-                    Color::rgba(224, 190, 130, 44)
-                };
+            if tm.hovered_idx == Some(idx) {
+                let h_bg = if it.danger { Color::rgb(68, 28, 34) } else { Color::rgb(46, 44, 38) };
                 g.fill_rounded_rect(r.x1 as f32, r.y1 as f32, r.width() as f32, r.height() as f32, 8.0 * s, h_bg);
             }
-
-            // Active status dot for toggles/batch
             if it.checked {
                 g.fill_circle(r.x1 as f32 + 12.0 * s, (r.y1 + r.y2) as f32 * 0.5, 3.6 * s, Color::rgb(224, 190, 130));
             }
+        }
+    });
 
+    let sc = |v: f32| -> i32 { (v * s).round().max(1.0) as i32 };
+    let hdr_title = format!("LEHA Snap v{}", APP_VERSION);
+    let ox = tm.pad;
+    let oy = tm.pad;
+    let cw = tm.total_w - tm.pad * 2;
+    let hdr_hi = sc(40.0);
+    let hovered_idx = tm.hovered_idx;
+    let items_ref = &tm.items;
+
+    with_layered_cleartype_text(&mut tm.surface, |hdc| {
+        draw_cleartype_text(hdc, &hdr_title, Rect { x1: ox + sc(42.0), y1: oy, x2: ox + cw - sc(74.0), y2: oy + hdr_hi }, 15.0 * s, FW_BOLD, TextAlign::Left, Color::rgb(248, 250, 252));
+        draw_cleartype_text(hdc, lang.badge_label(), Rect { x1: ox + cw - sc(72.0), y1: oy, x2: ox + cw - sc(14.0), y2: oy + hdr_hi }, 13.0 * s, FW_BOLD, TextAlign::Right, Color::rgb(224, 190, 130));
+
+        for (idx, it) in items_ref.iter().enumerate() {
+            if it.cmd_id == 0 {
+                continue;
+            }
+            let r = it.rect;
+            let hovered = hovered_idx == Some(idx);
             let txt_col = if it.danger {
                 Color::rgb(248, 113, 113)
             } else if hovered || it.checked {
@@ -1103,40 +1102,30 @@ fn render_tray_menu(tm: &mut TrayMenuState, gp: &GdiPlus, s: f32, lang: UiLang) 
             } else {
                 Color::rgb(226, 232, 240)
             };
-
-            let hk_w = if it.hotkey.is_empty() { 0.0 } else { 88.0 * s };
-            g.draw_text(
+            let hk_w = if it.hotkey.is_empty() { 0 } else { sc(92.0) };
+            let weight = if hovered || it.checked { FW_SEMIBOLD } else { FW_NORMAL };
+            draw_cleartype_text(
+                hdc,
                 &it.label,
-                GpRectF {
-                    x: r.x1 as f32 + 24.0 * s,
-                    y: r.y1 as f32,
-                    w: (r.width() as f32) - 32.0 * s - hk_w,
-                    h: r.height() as f32,
-                },
-                12.0 * s,
-                hovered || it.checked,
-                false,
+                Rect { x1: r.x1 + sc(24.0), y1: r.y1, x2: r.x2 - sc(10.0) - hk_w, y2: r.y2 },
+                14.0 * s,
+                weight,
+                TextAlign::Left,
                 txt_col,
             );
-
             if !it.hotkey.is_empty() {
-                g.draw_text_right(
+                draw_cleartype_text(
+                    hdc,
                     &it.hotkey,
-                    GpRectF {
-                        x: (r.x2 as f32) - hk_w - 8.0 * s,
-                        y: r.y1 as f32,
-                        w: hk_w,
-                        h: r.height() as f32,
-                    },
-                    10.8 * s,
-                    true,
+                    Rect { x1: r.x2 - hk_w - sc(8.0), y1: r.y1, x2: r.x2 - sc(8.0), y2: r.y2 },
+                    12.8 * s,
+                    FW_SEMIBOLD,
+                    TextAlign::Right,
                     if hovered { Color::rgb(224, 190, 130) } else { Color::rgb(148, 163, 184) },
                 );
             }
         }
     });
-
-    clamp_premultiplied_alpha(&mut tm.surface);
     present_layered_surface(tm.hwnd, tm.x, tm.y, &tm.surface, 255);
 }
 
@@ -1304,9 +1293,32 @@ fn handle_ocr_complete(tray_hwnd: HWND) {
                         let preview = if out.used_vietnamese {
                             format!("[{}] {}", out.lang_tag, short)
                         } else {
-                            format!("[{}] {} (Tip: add VI pack in Settings)", out.lang_tag, short)
+                            format!("[{}] {} • Click Install VI OCR in Settings", out.lang_tag, short)
                         };
-                        show_hud_toast(tr(lang, "ocr_done_title"), &preview, 2400, false);
+                        show_hud_toast(tr(lang, "ocr_done_title"), &preview, if out.used_vietnamese { 2200 } else { 3600 }, !out.used_vietnamese);
+                        if !out.used_vietnamese {
+                            let should_prompt = STATE.with(|c| {
+                                let mut g = c.borrow_mut();
+                                if let Some(s) = g.as_mut() {
+                                    if !s.vi_ocr_prompted {
+                                        s.vi_ocr_prompted = true;
+                                        return true;
+                                    }
+                                }
+                                false
+                            });
+                            if should_prompt {
+                                let choice = show_message_box(
+                                    tray_hwnd,
+                                    "LEHA Snap - Vietnamese OCR Setup",
+                                    tr(lang, "ocr_install_prompt"),
+                                    MB_YESNO | MB_ICONINFORMATION,
+                                );
+                                if choice == IDYES {
+                                    launch_vi_ocr_installer();
+                                }
+                            }
+                        }
                     }
                     Err(e) => show_hud_toast(tr(lang, "ocr_empty_title"), &e, 2200, true),
                 }
@@ -1461,25 +1473,40 @@ fn render_batch_pill(batch: &mut BatchState, gp: &GdiPlus, s: f32, files_mode: b
     let count_text = format!("Batch: {}", batch.items.len());
     gp.with_hdc_layered(batch.surface.hdc, |g| {
         g.draw_soft_shadow(fx, fy, fw, fh, radius, 8.0 * s, 1.0);
-        g.fill_rounded_rect(fx, fy, fw, fh, radius, Color::rgba(14, 18, 26, 238));
-        g.stroke_rounded_rect(fx + 0.5, fy + 0.5, fw - 1.0, fh - 1.0, radius, Color::rgba(224, 190, 130, 145), 1.1 * s);
+        g.fill_rounded_rect(fx, fy, fw, fh, radius, Color::rgb(15, 19, 28));
+        g.stroke_rounded_rect(fx + 0.5, fy + 0.5, fw - 1.0, fh - 1.0, radius, Color::rgba(224, 190, 130, 155), 1.1 * s);
         g.fill_circle(fx + 18.0 * s, fy + fh * 0.5, 5.0 * s, Color::rgb(239, 68, 68));
-        g.draw_text(&count_text, GpRectF { x: fx + 30.0 * s, y: fy, w: 80.0 * s, h: fh }, 12.5 * s, true, false, Color::rgb(248, 250, 252));
-
         for i in 0..6 {
             let r = batch.btn_rects[i];
-            let (bg, fg) = match i {
-                3 => (Color::rgba(37, 99, 235, 238), Color::rgb(255, 255, 255)),
-                2 => (Color::rgba(224, 190, 130, 55), Color::rgb(224, 190, 130)),
-                5 => (Color::rgba(239, 68, 68, 45), Color::rgb(248, 113, 113)),
-                _ => (Color::rgba(255, 255, 255, 22), Color::rgb(241, 245, 249)),
+            let bg = match i {
+                3 => Color::rgb(37, 99, 235),
+                2 => Color::rgb(52, 46, 36),
+                5 => Color::rgb(64, 28, 34),
+                _ => Color::rgb(32, 39, 54),
             };
             g.fill_rounded_rect(r.x1 as f32, r.y1 as f32, r.width() as f32, r.height() as f32, 8.0 * s, bg);
-            g.draw_text(&labels[i], GpRectF { x: r.x1 as f32, y: r.y1 as f32, w: r.width() as f32, h: r.height() as f32 }, 11.0 * s, true, true, fg);
         }
     });
 
-    clamp_premultiplied_alpha(&mut batch.surface);
+    let btn_rects = batch.btn_rects;
+    let cnt_rect = Rect {
+        x1: (fx + 30.0 * s).round() as i32,
+        y1: fy.round() as i32,
+        x2: (fx + 114.0 * s).round() as i32,
+        y2: (fy + fh).round() as i32,
+    };
+    with_layered_cleartype_text(&mut batch.surface, |hdc| {
+        draw_cleartype_text(hdc, &count_text, cnt_rect, 14.5 * s, FW_BOLD, TextAlign::Left, Color::rgb(248, 250, 252));
+        for i in 0..6 {
+            let fg = match i {
+                3 => Color::rgb(255, 255, 255),
+                2 => Color::rgb(224, 190, 130),
+                5 => Color::rgb(248, 113, 113),
+                _ => Color::rgb(241, 245, 249),
+            };
+            draw_cleartype_text(hdc, &labels[i], btn_rects[i], 13.0 * s, FW_SEMIBOLD, TextAlign::Center, fg);
+        }
+    });
     present_layered_surface(batch.hwnd, batch.x, batch.y, &batch.surface, 255);
 }
 
@@ -1668,6 +1695,11 @@ fn start_scrolling_capture_rect(cap_x: i32, cap_y: i32, cap_w: u32, cap_h: u32) 
             cap_y + (cap_h as i32) / 2
         };
 
+        // Exclude HUD from DWM screen capture so BitBlt never captures the HUD & never flickers!
+        let hud_excluded = exclude_window_from_capture(hwnd);
+        // Settle cursor at scroll target BEFORE Frame 0 so hover states stay identical between frames
+        unsafe { SetCursorPos(wheel_x, wheel_y); }
+
         let mut sess = ScrollSession {
             hud_hwnd: hwnd,
             hud_x,
@@ -1679,6 +1711,8 @@ fn start_scrolling_capture_rect(cap_x: i32, cap_y: i32, cap_w: u32, cap_h: u32) 
             cap_h,
             wheel_x,
             wheel_y,
+            wheel_delta: -240,
+            hud_excluded,
             retried_center: false,
             phase: ScrollPhase::WaitingFirstCapture,
             same_count: 0,
@@ -1692,7 +1726,7 @@ fn start_scrolling_capture_rect(cap_x: i32, cap_y: i32, cap_w: u32, cap_h: u32) 
         render_scroll_hud(&mut sess, &state.gp, s, lang, 255);
         unsafe {
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            SetTimer(hwnd, SCROLL_STEP_TIMER_ID, 200, null());
+            SetTimer(hwnd, SCROLL_STEP_TIMER_ID, 160, null());
         }
         state.scroll = Some(sess);
     });
@@ -1755,37 +1789,36 @@ fn render_scroll_hud(sess: &mut ScrollSession, gp: &GdiPlus, s: f32, lang: UiLan
         sess.btn_pin_or_copy = Rect { x1: 0, y1: 0, x2: 0, y2: 0 };
     }
 
+    let r1 = sess.btn_stop_or_save;
+    let r2 = sess.btn_pin_or_copy;
+    let rc = sess.btn_close;
     gp.with_hdc_layered(sess.hud_surface.hdc, |g| {
         g.draw_soft_shadow(fx, fy, fw, fh, radius, 8.0 * s, 0.95);
-        g.fill_rounded_rect(fx, fy, fw, fh, radius, Color::rgba(14, 18, 26, 240));
-        g.stroke_rounded_rect(fx + 0.5, fy + 0.5, fw - 1.0, fh - 1.0, radius, Color::rgba(224, 190, 130, 145), 1.0 * s);
-        g.draw_text(&line, GpRectF { x: fx + 11.0 * s, y: fy + 7.0 * s, w: fw - 22.0 * s, h: 20.0 * s }, 11.5 * s, true, false, Color::rgb(248, 250, 252));
-
-        let r1 = sess.btn_stop_or_save;
-        let bg1 = if done { Color::rgba(37, 99, 235, 240) } else { Color::rgba(224, 190, 130, 232) };
-        let fg1 = if done { Color::rgb(255, 255, 255) } else { Color::rgb(12, 15, 22) };
+        g.fill_rounded_rect(fx, fy, fw, fh, radius, Color::rgb(15, 19, 28));
+        g.stroke_rounded_rect(fx + 0.5, fy + 0.5, fw - 1.0, fh - 1.0, radius, Color::rgba(224, 190, 130, 155), 1.0 * s);
+        let bg1 = if done { Color::rgb(37, 99, 235) } else { Color::rgb(224, 190, 130) };
         g.fill_rounded_rect(r1.x1 as f32, r1.y1 as f32, r1.width() as f32, r1.height() as f32, 7.0 * s, bg1);
-        g.draw_text(
-            if done { tr(lang, "scroll_save") } else { tr(lang, "scroll_stop") },
-            GpRectF { x: r1.x1 as f32, y: r1.y1 as f32, w: r1.width() as f32, h: r1.height() as f32 },
-            10.8 * s,
-            true,
-            true,
-            fg1,
-        );
-
         if done {
-            let r2 = sess.btn_pin_or_copy;
-            g.fill_rounded_rect(r2.x1 as f32, r2.y1 as f32, r2.width() as f32, r2.height() as f32, 7.0 * s, Color::rgba(255, 255, 255, 24));
-            g.draw_text(tr(lang, "scroll_pin"), GpRectF { x: r2.x1 as f32, y: r2.y1 as f32, w: r2.width() as f32, h: r2.height() as f32 }, 10.8 * s, true, true, Color::rgb(241, 245, 249));
+            g.fill_rounded_rect(r2.x1 as f32, r2.y1 as f32, r2.width() as f32, r2.height() as f32, 7.0 * s, Color::rgb(34, 41, 56));
         }
-
-        let rc = sess.btn_close;
-        g.fill_rounded_rect(rc.x1 as f32, rc.y1 as f32, rc.width() as f32, rc.height() as f32, 7.0 * s, Color::rgba(239, 68, 68, 45));
-        g.draw_text("×", GpRectF { x: rc.x1 as f32, y: rc.y1 as f32, w: rc.width() as f32, h: rc.height() as f32 }, 12.0 * s, true, true, Color::rgb(248, 113, 113));
+        g.fill_rounded_rect(rc.x1 as f32, rc.y1 as f32, rc.width() as f32, rc.height() as f32, 7.0 * s, Color::rgb(64, 28, 34));
     });
 
-    clamp_premultiplied_alpha(&mut sess.hud_surface);
+    let line_rect = Rect {
+        x1: (fx + 11.0 * s).round() as i32,
+        y1: (fy + 7.0 * s).round() as i32,
+        x2: (fx + fw - 11.0 * s).round() as i32,
+        y2: (fy + 29.0 * s).round() as i32,
+    };
+    let fg1 = if done { Color::rgb(255, 255, 255) } else { Color::rgb(12, 15, 22) };
+    with_layered_cleartype_text(&mut sess.hud_surface, |hdc| {
+        draw_cleartype_text(hdc, &line, line_rect, 13.5 * s, FW_SEMIBOLD, TextAlign::Left, Color::rgb(248, 250, 252));
+        draw_cleartype_text(hdc, if done { tr(lang, "scroll_save") } else { tr(lang, "scroll_stop") }, r1, 12.5 * s, FW_SEMIBOLD, TextAlign::Center, fg1);
+        if done {
+            draw_cleartype_text(hdc, tr(lang, "scroll_pin"), r2, 12.5 * s, FW_SEMIBOLD, TextAlign::Center, Color::rgb(241, 245, 249));
+        }
+        draw_cleartype_text(hdc, "×", rc, 14.5 * s, FW_BOLD, TextAlign::Center, Color::rgb(248, 113, 113));
+    });
     present_layered_surface(sess.hud_hwnd, sess.hud_x, sess.hud_y, &sess.hud_surface, alpha);
 }
 
@@ -2083,18 +2116,6 @@ fn render_settings_window(win: &mut SettingsWindowState, gp: &GdiPlus, s: f32) {
     win.btn_save = Rect { x1: ox + cw - sc(176.0), y1: foot_y, x2: ox + cw - sc(26.0), y2: foot_y + fb_h };
 
     let hk_keys = ["hk_0", "hk_1", "hk_2", "hk_3", "hk_4", "hk_5", "hk_6", "hk_7", "hk_8"];
-    let hk_vals: [&str; 9] = [
-        &win.draft.hk_region_quick,
-        &win.draft.hk_region_edit,
-        &win.draft.hk_window_quick,
-        &win.draft.hk_window_edit,
-        &win.draft.hk_full_quick,
-        &win.draft.hk_full_edit,
-        &win.draft.hk_scroll_capture,
-        &win.draft.hk_batch_toggle,
-        &win.draft.hk_ocr_region,
-    ];
-
     let sz_keys = ["sz_0", "sz_1", "sz_2", "sz_3", "sz_4"];
     let sz_vals = [
         format!("{}%", win.draft.toolbar_scale_pct),
@@ -2114,133 +2135,137 @@ fn render_settings_window(win: &mut SettingsWindowState, gp: &GdiPlus, s: f32) {
         (win.draft.show_notifications, if win.draft.show_notifications { tr(lang, "val_on") } else { tr(lang, "val_off") }),
     ];
 
+    let vi_ready = is_vietnamese_ocr_ready();
+    let ocr_pack_lbl = if vi_ready { tr(lang, "btn_ocr_ready") } else { tr(lang, "btn_ocr_pack") };
+    let ocr_btn_bg = if vi_ready { Color::rgb(22, 54, 40) } else { Color::rgb(52, 46, 36) };
+    let ocr_btn_fg = if vi_ready { Color::rgb(74, 222, 128) } else { Color::rgb(224, 190, 130) };
+    let footer_btns = [
+        (win.btn_reset, tr(lang, "btn_reset"), Color::rgb(30, 36, 50), Color::rgb(226, 232, 240)),
+        (win.btn_backup, tr(lang, "btn_backup"), Color::rgb(30, 36, 50), Color::rgb(226, 232, 240)),
+        (win.btn_restore, tr(lang, "btn_restore"), Color::rgb(30, 36, 50), Color::rgb(226, 232, 240)),
+        (win.btn_ocr_lang, ocr_pack_lbl, ocr_btn_bg, ocr_btn_fg),
+        (win.btn_save, tr(lang, "btn_save_apply"), Color::rgb(37, 99, 235), Color::rgb(255, 255, 255)),
+    ];
+
     gp.with_hdc_layered(win.surface.hdc, |g| {
         g.draw_soft_shadow(fx, fy, fw, fh, radius, 14.0 * s, 1.15);
-        g.fill_rounded_rect(fx, fy, fw, fh, radius, Color::rgba(14, 18, 27, 248));
-        g.stroke_rounded_rect(fx + 0.5, fy + 0.5, fw - 1.0, fh - 1.0, radius, Color::rgba(224, 190, 130, 120), 1.2);
+        // Solid obsidian interior (alpha=255) for zero background bleed-through and peak ClearType sharpness
+        g.fill_rounded_rect(fx, fy, fw, fh, radius, Color::rgb(15, 19, 28));
+        g.stroke_rounded_rect(fx + 0.5, fy + 0.5, fw - 1.0, fh - 1.0, radius, Color::rgba(224, 190, 130, 145), 1.2);
         g.draw_line(fx + radius, fy + 1.2, fx + fw - radius, fy + 1.2, Color::rgba(255, 255, 255, 65), 1.0);
 
-        // Clean Windows-style Titlebar: Emblem + Title on left, EN/VI + Close button on right!
         let tb_bot = fy + 54.0 * s;
-        g.draw_line(fx + 1.0, tb_bot, fx + fw - 1.0, tb_bot, Color::rgba(255, 255, 255, 24), 1.0);
+        g.draw_line(fx + 1.0, tb_bot, fx + fw - 1.0, tb_bot, Color::rgba(255, 255, 255, 26), 1.0);
         g.draw_luxury_emblem(fx + 32.0 * s, fy + 27.0 * s, 14.0 * s, 255);
-        let title_str = format!("LEHA Snap v{}  •  {}", APP_VERSION, tr(lang, "set_title"));
-        g.draw_text(
-            &title_str,
-            GpRectF { x: fx + 56.0 * s, y: fy + 8.0 * s, w: fw - 200.0 * s, h: 38.0 * s },
-            14.5 * s,
-            true,
-            false,
-            Color::rgb(248, 250, 252),
-        );
 
-        // EN/VI switcher pill
         let rl = win.btn_lang;
-        g.fill_rounded_rect(rl.x1 as f32, rl.y1 as f32, rl.width() as f32, rl.height() as f32, 8.0 * s, Color::rgba(224, 190, 130, 48));
-        g.stroke_rounded_rect(rl.x1 as f32, rl.y1 as f32, rl.width() as f32, rl.height() as f32, 8.0 * s, Color::rgba(224, 190, 130, 165), 1.0);
-        g.draw_text(lang.badge_label(), GpRectF { x: rl.x1 as f32, y: rl.y1 as f32, w: rl.width() as f32, h: rl.height() as f32 }, 11.5 * s, true, true, Color::rgb(224, 190, 130));
+        g.fill_rounded_rect(rl.x1 as f32, rl.y1 as f32, rl.width() as f32, rl.height() as f32, 8.0 * s, Color::rgb(46, 42, 34));
+        g.stroke_rounded_rect(rl.x1 as f32, rl.y1 as f32, rl.width() as f32, rl.height() as f32, 8.0 * s, Color::rgba(224, 190, 130, 170), 1.0);
 
-        // Sleek Windows 11-style rounded Close button on far top-right
         let rc = win.btn_close;
-        g.fill_rounded_rect(rc.x1 as f32, rc.y1 as f32, rc.width() as f32, rc.height() as f32, 8.0 * s, Color::rgba(239, 68, 68, 42));
-        g.stroke_rounded_rect(rc.x1 as f32, rc.y1 as f32, rc.width() as f32, rc.height() as f32, 8.0 * s, Color::rgba(248, 113, 113, 95), 1.0);
-        g.draw_text("×", GpRectF { x: rc.x1 as f32, y: rc.y1 as f32, w: rc.width() as f32, h: rc.height() as f32 }, 16.0 * s, true, true, Color::rgb(248, 113, 113));
-
-        // Column headers
-        g.draw_text(tr(lang, "set_col_hk"), GpRectF { x: col1_x as f32, y: (oy + sc(66.0)) as f32, w: col1_w as f32, h: 20.0 * s }, 10.0 * s, true, false, Color::rgb(224, 190, 130));
-        g.draw_text(tr(lang, "set_col_sz"), GpRectF { x: col2_x as f32, y: (oy + sc(66.0)) as f32, w: col2_w as f32, h: 20.0 * s }, 10.0 * s, true, false, Color::rgb(224, 190, 130));
+        g.fill_rounded_rect(rc.x1 as f32, rc.y1 as f32, rc.width() as f32, rc.height() as f32, 8.0 * s, Color::rgb(62, 26, 32));
+        g.stroke_rounded_rect(rc.x1 as f32, rc.y1 as f32, rc.width() as f32, rc.height() as f32, 8.0 * s, Color::rgba(248, 113, 113, 110), 1.0);
 
         let div_x = (col1_x + col1_w + sc(15.0)) as f32;
-        g.draw_line(div_x, (oy + sc(68.0)) as f32, div_x, (foot_y - sc(16.0)) as f32, Color::rgba(255, 255, 255, 22), 1.0);
+        g.draw_line(div_x, (oy + sc(68.0)) as f32, div_x, (foot_y - sc(16.0)) as f32, Color::rgba(255, 255, 255, 24), 1.0);
 
-        // Left column: 9 ordered hotkeys
         for i in 0..9 {
-            let ry = hk_top + (i as i32) * row_h;
-            g.draw_text(
-                tr(lang, hk_keys[i]),
-                GpRectF { x: col1_x as f32, y: ry as f32, w: (col1_w - sc(138.0)) as f32, h: row_h as f32 },
-                12.2 * s,
-                false,
-                false,
-                Color::rgb(226, 232, 240),
-            );
             let hr = win.hk_rects[i];
             let rec = win.recording_slot == Some(i);
             let (bg, rim) = if rec {
-                (Color::rgba(224, 190, 130, 58), Color::rgb(224, 190, 130))
+                (Color::rgb(58, 50, 36), Color::rgb(224, 190, 130))
             } else {
-                (Color::rgba(255, 255, 255, 16), Color::rgba(255, 255, 255, 34))
+                (Color::rgb(26, 32, 46), Color::rgba(255, 255, 255, 42))
             };
             g.fill_rounded_rect(hr.x1 as f32, hr.y1 as f32, hr.width() as f32, hr.height() as f32, 8.0 * s, bg);
             g.stroke_rounded_rect(hr.x1 as f32, hr.y1 as f32, hr.width() as f32, hr.height() as f32, 8.0 * s, rim, 1.0);
-            let display = if rec {
-                tr(lang, "hk_press")
-            } else if hk_vals[i].is_empty() {
-                tr(lang, "hk_disabled")
-            } else {
-                hk_vals[i]
-            };
-            g.draw_text(display, GpRectF { x: hr.x1 as f32, y: hr.y1 as f32, w: hr.width() as f32, h: hr.height() as f32 }, 11.2 * s, true, true, Color::rgb(248, 250, 252));
         }
 
-        // Right column: 5 size steppers
         for i in 0..5 {
-            let ry = sz_top + (i as i32) * sz_row_h;
-            g.draw_text(
-                tr(lang, sz_keys[i]),
-                GpRectF { x: col2_x as f32, y: ry as f32, w: (col2_w - sc(126.0)) as f32, h: sz_row_h as f32 },
-                12.2 * s,
-                false,
-                false,
-                Color::rgb(226, 232, 240),
-            );
             let rm = win.minus_rects[i];
             let rp = win.plus_rects[i];
-            g.fill_rounded_rect(rm.x1 as f32, rm.y1 as f32, rm.width() as f32, rm.height() as f32, 7.0 * s, Color::rgba(255, 255, 255, 20));
-            g.draw_text("−", GpRectF { x: rm.x1 as f32, y: rm.y1 as f32, w: rm.width() as f32, h: rm.height() as f32 }, 14.0 * s, true, true, Color::rgb(248, 250, 252));
-            g.draw_text(&sz_vals[i], GpRectF { x: rm.x2 as f32, y: rm.y1 as f32, w: (rp.x1 - rm.x2) as f32, h: rm.height() as f32 }, 11.8 * s, true, true, Color::rgb(224, 190, 130));
-            g.fill_rounded_rect(rp.x1 as f32, rp.y1 as f32, rp.width() as f32, rp.height() as f32, 7.0 * s, Color::rgba(255, 255, 255, 20));
-            g.draw_text("+", GpRectF { x: rp.x1 as f32, y: rp.y1 as f32, w: rp.width() as f32, h: rp.height() as f32 }, 14.0 * s, true, true, Color::rgb(248, 250, 252));
+            g.fill_rounded_rect(rm.x1 as f32, rm.y1 as f32, rm.width() as f32, rm.height() as f32, 7.0 * s, Color::rgb(30, 37, 52));
+            g.fill_rounded_rect(rp.x1 as f32, rp.y1 as f32, rp.width() as f32, rp.height() as f32, 7.0 * s, Color::rgb(30, 37, 52));
         }
 
-        // Right column: 6 toggles
         for i in 0..6 {
-            let ry = tog_top + (i as i32) * tog_row_h;
-            g.draw_text(
-                tr(lang, tog_keys[i]),
-                GpRectF { x: col2_x as f32, y: ry as f32, w: (col2_w - sc(104.0)) as f32, h: tog_row_h as f32 },
-                12.2 * s,
-                false,
-                false,
-                Color::rgb(226, 232, 240),
-            );
             let tr_r = win.toggle_rects[i];
-            let (on, label) = tog_states[i];
-            let bg = if on { Color::rgba(224, 190, 130, 56) } else { Color::rgba(255, 255, 255, 16) };
-            let rim = if on { Color::rgb(224, 190, 130) } else { Color::rgba(255, 255, 255, 34) };
-            let fg = if on { Color::rgb(248, 250, 252) } else { Color::rgb(148, 163, 184) };
+            let (on, _) = tog_states[i];
+            let bg = if on { Color::rgb(54, 48, 36) } else { Color::rgb(26, 32, 46) };
+            let rim = if on { Color::rgb(224, 190, 130) } else { Color::rgba(255, 255, 255, 40) };
             g.fill_rounded_rect(tr_r.x1 as f32, tr_r.y1 as f32, tr_r.width() as f32, tr_r.height() as f32, 8.0 * s, bg);
             g.stroke_rounded_rect(tr_r.x1 as f32, tr_r.y1 as f32, tr_r.width() as f32, tr_r.height() as f32, 8.0 * s, rim, 1.0);
-            g.draw_text(label, GpRectF { x: tr_r.x1 as f32, y: tr_r.y1 as f32, w: tr_r.width() as f32, h: tr_r.height() as f32 }, 11.2 * s, true, true, fg);
         }
 
-        // Footer bar
-        g.draw_line(fx + 1.0, (foot_y - sc(12.0)) as f32, fx + fw - 1.0, (foot_y - sc(12.0)) as f32, Color::rgba(255, 255, 255, 22), 1.0);
-        let ocr_pack_lbl = tr(lang, "btn_ocr_pack");
-        let footer_btns = [
-            (win.btn_reset, tr(lang, "btn_reset"), Color::rgba(255, 255, 255, 20), Color::rgb(226, 232, 240)),
-            (win.btn_backup, tr(lang, "btn_backup"), Color::rgba(255, 255, 255, 20), Color::rgb(226, 232, 240)),
-            (win.btn_restore, tr(lang, "btn_restore"), Color::rgba(255, 255, 255, 20), Color::rgb(226, 232, 240)),
-            (win.btn_ocr_lang, ocr_pack_lbl, Color::rgba(224, 190, 130, 42), Color::rgb(224, 190, 130)),
-            (win.btn_save, tr(lang, "btn_save_apply"), Color::rgb(37, 99, 235), Color::rgb(255, 255, 255)),
-        ];
-        for (r, txt, bg, fg) in footer_btns {
+        g.draw_line(fx + 1.0, (foot_y - sc(12.0)) as f32, fx + fw - 1.0, (foot_y - sc(12.0)) as f32, Color::rgba(255, 255, 255, 24), 1.0);
+        for (r, _, bg, _) in footer_btns {
             g.fill_rounded_rect(r.x1 as f32, r.y1 as f32, r.width() as f32, r.height() as f32, 9.0 * s, bg);
-            g.draw_text(txt, GpRectF { x: r.x1 as f32, y: r.y1 as f32, w: r.width() as f32, h: r.height() as f32 }, 11.8 * s, true, true, fg);
         }
     });
 
-    clamp_premultiplied_alpha(&mut win.surface);
+    let title_str = format!("LEHA Snap v{}  •  {}", APP_VERSION, tr(lang, "set_title"));
+    let rec_slot = win.recording_slot;
+    let hk_rects = win.hk_rects;
+    let minus_rects = win.minus_rects;
+    let plus_rects = win.plus_rects;
+    let toggle_rects = win.toggle_rects;
+    let btn_lang = win.btn_lang;
+    let btn_close = win.btn_close;
+    let hk_owned: [String; 9] = [
+        win.draft.hk_region_quick.clone(),
+        win.draft.hk_region_edit.clone(),
+        win.draft.hk_window_quick.clone(),
+        win.draft.hk_window_edit.clone(),
+        win.draft.hk_full_quick.clone(),
+        win.draft.hk_full_edit.clone(),
+        win.draft.hk_scroll_capture.clone(),
+        win.draft.hk_batch_toggle.clone(),
+        win.draft.hk_ocr_region.clone(),
+    ];
+
+    with_layered_cleartype_text(&mut win.surface, |hdc| {
+        draw_cleartype_text(hdc, &title_str, Rect { x1: ox + sc(56.0), y1: oy + sc(8.0), x2: btn_lang.x1 - sc(12.0), y2: oy + sc(46.0) }, 16.5 * s, FW_BOLD, TextAlign::Left, Color::rgb(248, 250, 252));
+        draw_cleartype_text(hdc, lang.badge_label(), btn_lang, 13.0 * s, FW_BOLD, TextAlign::Center, Color::rgb(224, 190, 130));
+        draw_cleartype_text(hdc, "×", btn_close, 18.0 * s, FW_BOLD, TextAlign::Center, Color::rgb(248, 113, 113));
+
+        draw_cleartype_text(hdc, tr(lang, "set_col_hk"), Rect { x1: col1_x, y1: oy + sc(64.0), x2: col1_x + col1_w, y2: oy + sc(84.0) }, 11.5 * s, FW_BOLD, TextAlign::Left, Color::rgb(224, 190, 130));
+        draw_cleartype_text(hdc, tr(lang, "set_col_sz"), Rect { x1: col2_x, y1: oy + sc(64.0), x2: col2_x + col2_w, y2: oy + sc(84.0) }, 11.5 * s, FW_BOLD, TextAlign::Left, Color::rgb(224, 190, 130));
+
+        for i in 0..9 {
+            let ry = hk_top + (i as i32) * row_h;
+            draw_cleartype_text(hdc, tr(lang, hk_keys[i]), Rect { x1: col1_x, y1: ry, x2: col1_x + col1_w - sc(138.0), y2: ry + row_h }, 14.5 * s, FW_NORMAL, TextAlign::Left, Color::rgb(236, 241, 248));
+            let display = if rec_slot == Some(i) {
+                tr(lang, "hk_press")
+            } else if hk_owned[i].is_empty() {
+                tr(lang, "hk_disabled")
+            } else {
+                hk_owned[i].as_str()
+            };
+            draw_cleartype_text(hdc, display, hk_rects[i], 13.0 * s, FW_SEMIBOLD, TextAlign::Center, Color::rgb(248, 250, 252));
+        }
+
+        for i in 0..5 {
+            let ry = sz_top + (i as i32) * sz_row_h;
+            let rm = minus_rects[i];
+            let rp = plus_rects[i];
+            draw_cleartype_text(hdc, tr(lang, sz_keys[i]), Rect { x1: col2_x, y1: ry, x2: rm.x1 - sc(8.0), y2: ry + sz_row_h }, 14.5 * s, FW_NORMAL, TextAlign::Left, Color::rgb(236, 241, 248));
+            draw_cleartype_text(hdc, "−", rm, 16.0 * s, FW_BOLD, TextAlign::Center, Color::rgb(248, 250, 252));
+            draw_cleartype_text(hdc, &sz_vals[i], Rect { x1: rm.x2, y1: rm.y1, x2: rp.x1, y2: rm.y2 }, 13.8 * s, FW_SEMIBOLD, TextAlign::Center, Color::rgb(224, 190, 130));
+            draw_cleartype_text(hdc, "+", rp, 16.0 * s, FW_BOLD, TextAlign::Center, Color::rgb(248, 250, 252));
+        }
+
+        for i in 0..6 {
+            let ry = tog_top + (i as i32) * tog_row_h;
+            let (on, label) = tog_states[i];
+            let fg = if on { Color::rgb(248, 250, 252) } else { Color::rgb(148, 163, 184) };
+            draw_cleartype_text(hdc, tr(lang, tog_keys[i]), Rect { x1: col2_x, y1: ry, x2: toggle_rects[i].x1 - sc(8.0), y2: ry + tog_row_h }, 14.5 * s, FW_NORMAL, TextAlign::Left, Color::rgb(236, 241, 248));
+            draw_cleartype_text(hdc, label, toggle_rects[i], 13.0 * s, FW_SEMIBOLD, TextAlign::Center, fg);
+        }
+
+        for (r, txt_btn, _, fg) in footer_btns {
+            draw_cleartype_text(hdc, txt_btn, r, 13.5 * s, FW_SEMIBOLD, TextAlign::Center, fg);
+        }
+    });
     present_layered_surface(win.hwnd, win.x, win.y, &win.surface, 255);
 }
 
@@ -2751,20 +2776,17 @@ impl OverlaySession {
                 CaptureMode::RegionEdit => "banner_region_edit",
             };
             let banner_txt = tr(lang, banner_key);
-            let mut bw = (520.0 * s).round() as i32;
-            gp.with_hdc(self.surf_back.hdc, |g| {
-                let (tw, _) = g.measure_text(banner_txt, 12.5 * s, true);
-                bw = ((tw + 34.0 * s).round() as i32).min(sw - 32);
-            });
-            let bh = (34.0 * s).round() as i32;
+            let (tw, _) = measure_cleartype_text(self.surf_back.hdc, banner_txt, 14.0 * s, FW_SEMIBOLD);
+            let bw = (tw + (36.0 * s).round() as i32).min(sw - 32);
+            let bh = (36.0 * s).round() as i32;
             let bx = ((sw - bw) / 2).max(16);
             let by = (16.0 * s).round() as i32;
             let b_rect = Rect { x1: bx, y1: by, x2: bx + bw, y2: by + bh };
-            self.surf_back.apply_frosted_glass(b_rect, 11.0 * s, (9.0 * s).round() as i32, Color::rgba(14, 18, 26, 212));
+            self.surf_back.apply_frosted_glass(b_rect, 11.0 * s, (9.0 * s).round() as i32, Color::rgba(14, 18, 26, 220));
             gp.with_hdc(self.surf_back.hdc, |g| {
-                g.stroke_rounded_rect(b_rect.x1 as f32, b_rect.y1 as f32, b_rect.width() as f32, b_rect.height() as f32, 11.0 * s, Color::rgba(224, 190, 130, 145), 1.0);
-                g.draw_text(banner_txt, GpRectF { x: b_rect.x1 as f32, y: b_rect.y1 as f32, w: b_rect.width() as f32, h: b_rect.height() as f32 }, 12.2 * s, true, true, Color::rgb(248, 250, 252));
+                g.stroke_rounded_rect(b_rect.x1 as f32, b_rect.y1 as f32, b_rect.width() as f32, b_rect.height() as f32, 11.0 * s, Color::rgba(224, 190, 130, 150), 1.0);
             });
+            draw_cleartype_text(self.surf_back.hdc, banner_txt, b_rect, 14.0 * s, FW_SEMIBOLD, TextAlign::Center, Color::rgb(248, 250, 252));
         }
 
         // 3a. Hover Window Highlight
@@ -2774,30 +2796,27 @@ impl OverlaySession {
                     let wr = win.rect.normalized();
                     let short_title: String = win.title.chars().take(34).collect();
                     let lbl = format!("{} • {} × {}", short_title, wr.width(), wr.height());
-                    let font_px = 12.2 * s;
-                    let mut pill_w = 180.0 * s;
-                    gp.with_hdc(self.surf_back.hdc, |g| {
-                        let (tw, _) = g.measure_text(&lbl, font_px, true);
-                        pill_w = (tw + 24.0 * s).min((sw - 24) as f32);
-                    });
-                    let pill_h = 26.0 * s;
-                    let px1 = wr.x1.clamp(12, (sw - pill_w.round() as i32 - 12).max(12));
-                    let py1 = if (wr.y1 as f32) >= pill_h + 60.0 * s {
-                        wr.y1 - pill_h.round() as i32 - (8.0 * s).round() as i32
+                    let font_px = 14.0 * s;
+                    let (tw, _) = measure_cleartype_text(self.surf_back.hdc, &lbl, font_px, FW_SEMIBOLD);
+                    let pill_wi = (tw + (24.0 * s).round() as i32).min(sw - 24);
+                    let pill_hi = (28.0 * s).round() as i32;
+                    let px1 = wr.x1.clamp(12, (sw - pill_wi - 12).max(12));
+                    let py1 = if wr.y1 >= pill_hi + (60.0 * s).round() as i32 {
+                        wr.y1 - pill_hi - (8.0 * s).round() as i32
                     } else {
                         (wr.y1 + (10.0 * s).round() as i32).max((58.0 * s).round() as i32)
                     };
-                    let pill_rect = Rect { x1: px1, y1: py1, x2: px1 + pill_w.round() as i32, y2: py1 + pill_h.round() as i32 };
-                    self.surf_back.apply_frosted_glass(pill_rect, 8.0 * s, (7.0 * s).round() as i32, Color::rgba(14, 18, 26, 210));
+                    let pill_rect = Rect { x1: px1, y1: py1, x2: px1 + pill_wi, y2: py1 + pill_hi };
+                    self.surf_back.apply_frosted_glass(pill_rect, 8.0 * s, (7.0 * s).round() as i32, Color::rgba(14, 18, 26, 218));
 
                     let is_win_mode = matches!(self.mode, CaptureMode::QuickWindowCopy | CaptureMode::WindowEdit);
                     let border_col = if is_win_mode { Color::rgba(224, 190, 130, 245) } else { Color::rgba(224, 190, 130, 165) };
                     let border_w = if is_win_mode { 2.5 * s } else { 1.6 * s };
                     gp.with_hdc(self.surf_back.hdc, |g| {
                         g.stroke_rect(wr.x1 as f32, wr.y1 as f32, wr.width() as f32, wr.height() as f32, border_col, border_w);
-                        g.stroke_rounded_rect(pill_rect.x1 as f32, pill_rect.y1 as f32, pill_rect.width() as f32, pill_rect.height() as f32, 8.0 * s, Color::rgba(224, 190, 130, 120), 1.0);
-                        g.draw_text(&lbl, GpRectF { x: pill_rect.x1 as f32, y: pill_rect.y1 as f32, w: pill_rect.width() as f32, h: pill_rect.height() as f32 }, font_px, true, true, Color::rgb(248, 250, 252));
+                        g.stroke_rounded_rect(pill_rect.x1 as f32, pill_rect.y1 as f32, pill_rect.width() as f32, pill_rect.height() as f32, 8.0 * s, Color::rgba(224, 190, 130, 130), 1.0);
                     });
+                    draw_cleartype_text(self.surf_back.hdc, &lbl, pill_rect, font_px, FW_SEMIBOLD, TextAlign::Center, Color::rgb(248, 250, 252));
                 }
             }
         }
@@ -2806,20 +2825,16 @@ impl OverlaySession {
         if let Some(sel_raw) = self.selection {
             let sel = sel_raw.normalized();
             let dim_label = format!("{} × {}", sel.width(), sel.height());
-            let font_px = 12.2 * s;
-
-            let mut pill_w = 90.0 * s;
-            gp.with_hdc(self.surf_back.hdc, |g| {
-                let (tw, _) = g.measure_text(&dim_label, font_px, true);
-                pill_w = tw + 18.0 * s;
-            });
-            let pill_h = 25.0 * s;
-            let pill_y = if (sel.y1 as f32) >= pill_h + 10.0 * s {
-                sel.y1 as f32 - pill_h - 8.0 * s
+            let font_px = 13.8 * s;
+            let (tw, _) = measure_cleartype_text(self.surf_back.hdc, &dim_label, font_px, FW_SEMIBOLD);
+            let pill_wi = tw + (20.0 * s).round() as i32;
+            let pill_hi = (27.0 * s).round() as i32;
+            let pill_yi = if sel.y1 >= pill_hi + (10.0 * s).round() as i32 {
+                sel.y1 - pill_hi - (8.0 * s).round() as i32
             } else {
-                sel.y1 as f32 + 8.0 * s
+                sel.y1 + (8.0 * s).round() as i32
             };
-            let pill_rect = Rect { x1: sel.x1, y1: pill_y.round() as i32, x2: sel.x1 + pill_w.round() as i32, y2: (pill_y + pill_h).round() as i32 };
+            let pill_rect = Rect { x1: sel.x1, y1: pill_yi, x2: sel.x1 + pill_wi, y2: pill_yi + pill_hi };
 
             self.surf_back.apply_frosted_glass(pill_rect, 8.0 * s, (7.0 * s).round() as i32, Color::rgba(14, 18, 26, 196));
 
@@ -2843,9 +2858,9 @@ impl OverlaySession {
                     }
                 }
 
-                g.stroke_rounded_rect(pill_rect.x1 as f32, pill_rect.y1 as f32, pill_rect.width() as f32, pill_rect.height() as f32, 8.0 * s, Color::rgba(255, 255, 255, 42), 1.0);
-                g.draw_text(&dim_label, GpRectF { x: pill_rect.x1 as f32, y: pill_rect.y1 as f32, w: pill_rect.width() as f32, h: pill_rect.height() as f32 }, font_px, true, true, Color::rgb(248, 250, 252));
+                g.stroke_rounded_rect(pill_rect.x1 as f32, pill_rect.y1 as f32, pill_rect.width() as f32, pill_rect.height() as f32, 8.0 * s, Color::rgba(255, 255, 255, 48), 1.0);
             });
+            draw_cleartype_text(self.surf_back.hdc, &dim_label, pill_rect, font_px, FW_SEMIBOLD, TextAlign::Center, Color::rgb(248, 250, 252));
         }
 
         // 4. Live Pixel Magnifier Loupe + HEX Picker (skip in pure Window modes for ultra-clean hover)
@@ -2888,9 +2903,9 @@ impl OverlaySession {
                 let sw_y = (ly + zoom_h) as f32 + 13.0 * s;
                 g.fill_circle(sw_x, sw_y, 6.0 * s, px_col);
                 g.stroke_ellipse(sw_x - 6.0 * s, sw_y - 6.0 * s, 12.0 * s, 12.0 * s, Color::rgba(255, 255, 255, 160), 1.0);
-                g.draw_text(&hex_str, GpRectF { x: lx as f32 + 28.0 * s, y: (ly + zoom_h) as f32 + 3.0 * s, w: lw as f32 - 32.0 * s, h: 19.0 * s }, 11.5 * s, true, false, Color::rgb(248, 250, 252));
-                g.draw_text(&xy_str, GpRectF { x: lx as f32 + 10.0 * s, y: (ly + zoom_h) as f32 + 21.0 * s, w: lw as f32 - 20.0 * s, h: 17.0 * s }, 10.0 * s, false, false, Color::rgb(176, 188, 208));
             });
+            draw_cleartype_text(self.surf_back.hdc, &hex_str, Rect { x1: lx + (28.0 * s).round() as i32, y1: ly + zoom_h + (2.0 * s).round() as i32, x2: lx + lw - (6.0 * s).round() as i32, y2: ly + zoom_h + (22.0 * s).round() as i32 }, 13.0 * s, FW_BOLD, TextAlign::Left, Color::rgb(248, 250, 252));
+            draw_cleartype_text(self.surf_back.hdc, &xy_str, Rect { x1: lx + (10.0 * s).round() as i32, y1: ly + zoom_h + (21.0 * s).round() as i32, x2: lx + lw - (6.0 * s).round() as i32, y2: ly + zoom_h + (39.0 * s).round() as i32 }, 11.5 * s, FW_NORMAL, TextAlign::Left, Color::rgb(176, 188, 208));
         }
 
         // 5. Original LEHA Snap 4-Zone Frosted-Glass Floating Dock
@@ -2971,19 +2986,13 @@ impl OverlaySession {
                     g.draw_tool_icon(i, r, icon_fg, icon_bg, tb.ui_scale);
                 }
 
-                // Sub-capsule Left: Live Size Stepper
                 let step_bg = if dark { Color::rgba(255, 255, 255, (24.0 * tb_alpha) as u8) } else { Color::rgba(15, 23, 42, (16.0 * tb_alpha) as u8) };
-                for (r, sym) in [(tb.size_minus, "−"), (tb.size_plus, "+")] {
+                for r in [tb.size_minus, tb.size_plus] {
                     g.fill_rounded_rect(r.x1 as f32, r.y1 as f32, r.width() as f32, r.height() as f32, 6.0 * tb.ui_scale, step_bg);
-                    g.draw_text(sym, GpRectF { x: r.x1 as f32, y: r.y1 as f32, w: r.width() as f32, h: r.height() as f32 }, 13.0 * tb.ui_scale, true, true, fg_col);
                 }
-                let rl_sz = tb.size_label;
-                g.draw_text(&size_txt, GpRectF { x: rl_sz.x1 as f32, y: rl_sz.y1 as f32, w: rl_sz.width() as f32, h: rl_sz.height() as f32 }, 11.5 * tb.ui_scale, true, true, Color::rgba(224, 190, 130, (255.0 * tb_alpha) as u8));
-
                 let sub_div_x = (tb.size_plus.x2 as f32) + 10.0 * tb.ui_scale;
                 g.draw_line(sub_div_x, tb.sub_capsule.y1 as f32 + 9.0 * tb.ui_scale, sub_div_x, tb.sub_capsule.y2 as f32 - 9.0 * tb.ui_scale, sep_col, 1.0);
 
-                // Sub-capsule Center: 7 Jewel Swatches
                 for (i, &col) in PALETTE.iter().enumerate() {
                     let cx = (tb.swatch_start_x + (i as i32) * tb.swatch_step) as f32;
                     let cy = tb.sub_cy as f32;
@@ -2997,14 +3006,18 @@ impl OverlaySession {
                     g.fill_circle(cx, cy, rr, Color::rgba(col.r, col.g, col.b, (255.0 * tb_alpha) as u8));
                 }
 
-                // Sub-capsule Right: Tooltip + EN/VI Pill
-                if tb.tip_rect.width() > (60.0 * tb.ui_scale) as i32 {
-                    g.draw_text(&tip_text, GpRectF { x: tb.tip_rect.x1 as f32, y: tb.tip_rect.y1 as f32, w: tb.tip_rect.width() as f32, h: tb.tip_rect.height() as f32 }, 11.2 * tb.ui_scale, false, true, muted_col);
-                }
                 let lp = tb.lang_pill;
                 g.fill_rounded_rect(lp.x1 as f32, lp.y1 as f32, lp.width() as f32, lp.height() as f32, 7.0 * tb.ui_scale, Color::rgba(224, 190, 130, (44.0 * tb_alpha) as u8));
-                g.draw_text(lang_lbl, GpRectF { x: lp.x1 as f32, y: lp.y1 as f32, w: lp.width() as f32, h: lp.height() as f32 }, 10.5 * tb.ui_scale, true, true, Color::rgba(224, 190, 130, (255.0 * tb_alpha) as u8));
             });
+
+            let gold_txt = if dark { Color::rgb(224, 190, 130) } else { Color::rgb(154, 110, 46) };
+            draw_cleartype_text(self.surf_back.hdc, "−", tb.size_minus, 15.0 * tb.ui_scale, FW_BOLD, TextAlign::Center, fg_col);
+            draw_cleartype_text(self.surf_back.hdc, "+", tb.size_plus, 15.0 * tb.ui_scale, FW_BOLD, TextAlign::Center, fg_col);
+            draw_cleartype_text(self.surf_back.hdc, &size_txt, tb.size_label, 13.0 * tb.ui_scale, FW_SEMIBOLD, TextAlign::Center, gold_txt);
+            if tb.tip_rect.width() > (60.0 * tb.ui_scale) as i32 {
+                draw_cleartype_text(self.surf_back.hdc, &tip_text, tb.tip_rect, 12.8 * tb.ui_scale, FW_NORMAL, TextAlign::Center, muted_col);
+            }
+            draw_cleartype_text(self.surf_back.hdc, lang_lbl, tb.lang_pill, 12.0 * tb.ui_scale, FW_BOLD, TextAlign::Center, gold_txt);
         }
     }
 
@@ -3681,46 +3694,56 @@ unsafe extern "system" fn scroll_hud_wnd_proc(hwnd: HWND, msg: UINT, wparam: WPA
 
                     match sess.phase {
                         ScrollPhase::WaitingFirstCapture => {
-                            ShowWindow(sess.hud_hwnd, SW_HIDE);
+                            if !sess.hud_excluded { ShowWindow(sess.hud_hwnd, SW_HIDE); }
                             let cap = DibSurface::capture_screen_rect(sess.cap_x, sess.cap_y, sess.cap_w, sess.cap_h);
-                            ShowWindow(sess.hud_hwnd, SW_SHOWNOACTIVATE);
+                            if !sess.hud_excluded { ShowWindow(sess.hud_hwnd, SW_SHOWNOACTIVATE); }
                             if let Ok(f0) = cap {
-                                sess.stitcher = Some(ScrollingStitcher::new(f0, 24_000));
+                                sess.stitcher = Some(ScrollingStitcher::new(f0, 28_000));
                                 sess.phase = ScrollPhase::NeedScroll;
                                 render_scroll_hud(sess, &state.gp, state.ui_scale, lang, 255);
-                                SetTimer(hwnd, SCROLL_STEP_TIMER_ID, 110, null());
+                                SetTimer(hwnd, SCROLL_STEP_TIMER_ID, 90, null());
                                 0
                             } else {
                                 2
                             }
                         }
                         ScrollPhase::NeedScroll => {
-                            // 3 wheel notches (-360) for large overlap + 380ms settle so browser smooth-scroll finishes 100%
-                            send_mouse_wheel_at(sess.wheel_x, sess.wheel_y, -360);
+                            // Adaptive smooth wheel scroll + 420ms settle so browser inertia reaches exact 0 px/s
+                            send_mouse_wheel_at(sess.wheel_x, sess.wheel_y, sess.wheel_delta);
                             sess.phase = ScrollPhase::WaitingSettle;
-                            SetTimer(hwnd, SCROLL_STEP_TIMER_ID, 380, null());
+                            SetTimer(hwnd, SCROLL_STEP_TIMER_ID, 420, null());
                             0
                         }
                         ScrollPhase::WaitingSettle => {
-                            ShowWindow(sess.hud_hwnd, SW_HIDE);
+                            if !sess.hud_excluded { ShowWindow(sess.hud_hwnd, SW_HIDE); }
                             let cap = DibSurface::capture_screen_rect(sess.cap_x, sess.cap_y, sess.cap_w, sess.cap_h);
-                            ShowWindow(sess.hud_hwnd, SW_SHOWNOACTIVATE);
+                            if !sess.hud_excluded { ShowWindow(sess.hud_hwnd, SW_SHOWNOACTIVATE); }
                             let Ok(frame) = cap else { return 1; };
-                            let (outcome, frame_cnt) = if let Some(st) = sess.stitcher.as_mut() {
-                                if st.frame_count >= 36 {
-                                    (ScrollStepOutcome::LimitReached, st.frame_count)
+                            let (outcome, frame_cnt, vp_h) = if let Some(st) = sess.stitcher.as_mut() {
+                                if st.frame_count >= 45 {
+                                    (ScrollStepOutcome::LimitReached, st.frame_count, st.viewport_height())
                                 } else {
-                                    (st.push_frame(&frame), st.frame_count)
+                                    let out = st.push_frame(&frame);
+                                    (out, st.frame_count, st.viewport_height())
                                 }
                             } else {
-                                (ScrollStepOutcome::EndOfPage, 1)
+                                (ScrollStepOutcome::EndOfPage, 1, sess.cap_h)
                             };
                             match outcome {
-                                ScrollStepOutcome::Appended { .. } => {
+                                ScrollStepOutcome::Appended { delta_y, .. } => {
                                     sess.same_count = 0;
+                                    // Keep every scroll step inside the sweet spot (20%-45% of viewport height) for >55% overlap
+                                    if vp_h > 100 {
+                                        let ratio = (delta_y as f32) / (vp_h as f32);
+                                        if ratio < 0.14 && sess.wheel_delta > -360 {
+                                            sess.wheel_delta -= 60;
+                                        } else if ratio > 0.48 && sess.wheel_delta < -120 {
+                                            sess.wheel_delta += 60;
+                                        }
+                                    }
                                     sess.phase = ScrollPhase::NeedScroll;
                                     render_scroll_hud(sess, &state.gp, state.ui_scale, lang, 255);
-                                    SetTimer(hwnd, SCROLL_STEP_TIMER_ID, 60, null());
+                                    SetTimer(hwnd, SCROLL_STEP_TIMER_ID, 55, null());
                                     0
                                 }
                                 ScrollStepOutcome::EndOfPage => {
@@ -3959,8 +3982,8 @@ unsafe extern "system" fn settings_wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARA
                     }
                 }
                 Some(5) => {
-                    open_windows_language_settings();
-                    show_hud_toast("Vietnamese OCR Pack", "Add Vietnamese language in Windows Settings", 2600, true);
+                    launch_vi_ocr_installer();
+                    show_hud_toast("Vietnamese OCR Setup", "Installing Tesseract 5 + tessdata_best (vie+eng)...", 2800, true);
                 }
                 _ => {}
             }

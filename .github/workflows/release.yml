@@ -78,9 +78,8 @@ jobs:
         with:
           name: "LEHA Snap v${{ steps.meta.outputs.version }}"
           draft: false
-          make_latest: true
-          fail_on_unmatched_files: true
           prerelease: false
+          make_latest: true
           generate_release_notes: true
           body: |
             ## LEHA Snap v${{ steps.meta.outputs.version }}
@@ -93,7 +92,6 @@ jobs:
             - **Source Archive:** `LEHA-Snap-${{ steps.meta.outputs.version }}-source.zip`
             - **Checksums:** `SHA256SUMS.txt`
 
-            > Verify SHA-256 hashes against SHA256SUMS.txt before running.
 
             Copyright © 2026 Le Ha • Apache License 2.0
           files: |

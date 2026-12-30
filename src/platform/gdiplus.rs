@@ -7,7 +7,7 @@ use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 
 use crate::annotations::{Annotation, Color, Rect};
-use super::win32_ffi::{to_wide, DibSurface, FreeLibrary, GetProcAddress, LoadLibraryW, BOOL, HDC, HMODULE};
+use super::win32_ffi::{draw_cleartype_text, to_wide, DibSurface, FreeLibrary, GetProcAddress, LoadLibraryW, TextAlign, BOOL, FW_BOLD, HDC, HMODULE};
 
 #[repr(C)]
 struct GdiplusStartupInput {
@@ -167,13 +167,10 @@ impl GdiPlus {
                 std::mem::transmute(load_sym(hmod, b"GdipSetStringFormatLineAlign\0")?);
 
             let mut font_family: *mut c_void = null_mut();
-            let segoe_var = to_wide("Segoe UI Variable Text");
-            if create_font_family(segoe_var.as_ptr(), null_mut(), &mut font_family) != 0 || font_family.is_null() {
-                let segoe = to_wide("Segoe UI");
-                if create_font_family(segoe.as_ptr(), null_mut(), &mut font_family) != 0 || font_family.is_null() {
-                    let arial = to_wide("Arial");
-                    create_font_family(arial.as_ptr(), null_mut(), &mut font_family);
-                }
+            let segoe = to_wide("Segoe UI");
+            if create_font_family(segoe.as_ptr(), null_mut(), &mut font_family) != 0 || font_family.is_null() {
+                let arial = to_wide("Arial");
+                create_font_family(arial.as_ptr(), null_mut(), &mut font_family);
             }
 
             let mut fmt_center: *mut c_void = null_mut();
@@ -281,11 +278,28 @@ impl GdiPlus {
     }
 
     pub fn render_annotation(&self, surf: &mut DibSurface, ann: &Annotation) {
-        if let Annotation::Mosaic { bounds, block_size } = ann {
-            surf.apply_mosaic(*bounds, *block_size);
-            return;
+        match ann {
+            Annotation::Mosaic { bounds, block_size } => {
+                surf.apply_mosaic(*bounds, *block_size);
+            }
+            Annotation::Text { origin, content, color, scale } => {
+                if !content.is_empty() {
+                    let px = (*scale as f32).max(14.0);
+                    let shadow = if (color.r as u32 + color.g as u32 + color.b as u32) > 400 {
+                        Color::rgb(10, 12, 16)
+                    } else {
+                        Color::rgb(255, 255, 255)
+                    };
+                    let off = (px * 0.07).round().max(1.0) as i32;
+                    let box_h = (px * 1.45).round().max(24.0) as i32;
+                    let r_sh = Rect { x1: origin.x + off, y1: origin.y + off, x2: origin.x + 2800, y2: origin.y + off + box_h };
+                    let r_fg = Rect { x1: origin.x, y1: origin.y, x2: origin.x + 2800, y2: origin.y + box_h };
+                    draw_cleartype_text(surf.hdc, content, r_sh, px, FW_BOLD, TextAlign::Left, shadow);
+                    draw_cleartype_text(surf.hdc, content, r_fg, px, FW_BOLD, TextAlign::Left, *color);
+                }
+            }
+            _ => self.with_hdc(surf.hdc, |g| g.draw_annotation(ann)),
         }
-        self.with_hdc(surf.hdc, |g| g.draw_annotation(ann));
     }
 }
 
