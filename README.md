@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong>Ultra-Lightweight Native Windows Screenshot, Window Snap, VI/EN OCR &amp; Frosted-Glass Annotation Studio</strong><br/>
+  <strong>Lightweight Native Windows Screenshot, Window Snap, VI/EN OCR &amp; Frosted-Glass Annotation Studio</strong><br/>
   Version <strong>1.3.4</strong> &bull; Zero-Copy Instant Clipboard &bull; ClearType Sharp UI &bull; Silent Windows Service Mode &bull; EN/VI
 </p>
 
@@ -21,7 +21,7 @@
 ### Pearl Light Frosted-Glass Mode (VI/EN)
 ![LEHA Snap Light Mode](assets/screenshots/02-hero-showcase-light.png)
 
-### Original 4-Zone LEHA Executive Dock
+### Original 4-Zone Dock
 ![LEHA Snap 4-Zone Frosted-Glass Dock](assets/screenshots/03-toolbar-anatomy-pro.png)
 
 ---
